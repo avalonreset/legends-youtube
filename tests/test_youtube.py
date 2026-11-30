@@ -473,6 +473,109 @@ class InventoryAndMetadataTests(unittest.TestCase):
         with self.assertRaises(YouTubeError):
             generate_link_migration_plan([], find_url="", replace_url="", set_exact_description=None)
 
+    def test_metadata_apply_retries_stale_eventual_consistency_readback(self) -> None:
+        initial = {
+            "dQw4w9WgXcQ": {
+                "id": "dQw4w9WgXcQ",
+                "etag": "etag_init",
+                "snippet": {
+                    "channelId": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+                    "title": "Old Title",
+                    "description": "Old description",
+                    "categoryId": "28",
+                    "defaultLanguage": "en",
+                },
+                "status": {"privacyStatus": "public"},
+            }
+        }
+
+        class EventualConsistencyClient(FakeYouTubeClient):
+            def __init__(self, videos: dict[str, dict], stale_reads: int) -> None:
+                super().__init__(videos)
+                self._stale_reads = stale_reads
+                self._stale_snapshot: dict[str, dict] = {}
+
+            def update_video_snippet(self, *, video_id: str, snippet: dict, etag: str) -> dict:
+                self._stale_snapshot[video_id] = json.loads(json.dumps(self.store[video_id]))
+                return super().update_video_snippet(video_id=video_id, snippet=snippet, etag=etag)
+
+            def list_videos_by_ids(self, video_ids: list[str], *, part: str = "id,snippet,status") -> list[dict]:
+                if self._stale_snapshot and self._stale_reads > 0:
+                    self._stale_reads -= 1
+                    return [json.loads(json.dumps(self._stale_snapshot[v])) for v in video_ids if v in self._stale_snapshot]
+                return super().list_videos_by_ids(video_ids, part=part)
+
+        plan = validate_metadata_plan(
+            {
+                "schemaVersion": 1,
+                "channelId": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+                "allowedVideoIds": ["dQw4w9WgXcQ"],
+                "updates": [
+                    {
+                        "videoId": "dQw4w9WgXcQ",
+                        "expectedCurrent": {"description": "Old description"},
+                        "description": "New description",
+                    }
+                ],
+            }
+        )
+        sha = canonical_plan_sha256(plan)
+
+        # Converges after 2 stale readbacks (succeeds on attempt 3)
+        sleeps: list[float] = []
+        client_ok = EventualConsistencyClient(json.loads(json.dumps(initial)), stale_reads=2)
+        receipt = execute_metadata_plan(
+            client_ok,
+            plan,
+            expected_plan_sha256=sha,
+            confirm=True,
+            readback_retries=4,
+            readback_backoff_seconds=1.5,
+            _sleep_fn=sleeps.append,
+        )
+        self.assertEqual(receipt["youtube_mutations"], 1)
+        self.assertEqual(receipt["results"][0]["status"], "verified")
+        self.assertEqual(receipt["results"][0]["readback_attempts"], 3)
+        self.assertEqual(sleeps, [1.5, 3.0])
+
+        # Fails closed when readback stays stale beyond retry budget
+        sleeps_fail: list[float] = []
+        client_fail = EventualConsistencyClient(json.loads(json.dumps(initial)), stale_reads=5)
+        with self.assertRaises(YouTubeError) as ctx:
+            execute_metadata_plan(
+                client_fail,
+                plan,
+                expected_plan_sha256=sha,
+                confirm=True,
+                readback_retries=3,
+                readback_backoff_seconds=1.0,
+                _sleep_fn=sleeps_fail.append,
+            )
+        self.assertIn("after 3 readback attempt(s)", str(ctx.exception))
+        self.assertEqual(sleeps_fail, [1.0, 2.0])
+
+        # Fails closed immediately on forbidden privacyStatus drift without retrying
+        class PrivacyDriftClient(FakeYouTubeClient):
+            def update_video_snippet(self, *, video_id: str, snippet: dict, etag: str) -> dict:
+                res = super().update_video_snippet(video_id=video_id, snippet=snippet, etag=etag)
+                self.store[video_id]["status"]["privacyStatus"] = "private"
+                return res
+
+        sleeps_priv: list[float] = []
+        client_priv = PrivacyDriftClient(json.loads(json.dumps(initial)))
+        with self.assertRaises(YouTubeError) as pctx:
+            execute_metadata_plan(
+                client_priv,
+                plan,
+                expected_plan_sha256=sha,
+                confirm=True,
+                readback_retries=4,
+                readback_backoff_seconds=1.0,
+                _sleep_fn=sleeps_priv.append,
+            )
+        self.assertIn("privacyStatus drift", str(pctx.exception))
+        self.assertEqual(sleeps_priv, [])
+
 
 class AnalyticsAndStudioLintTests(unittest.TestCase):
     def test_analytics_scorecard_ctr_percent_and_packaging_audit(self) -> None:

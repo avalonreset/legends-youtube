@@ -5,8 +5,9 @@ import hashlib
 import json
 import math
 import re
+import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from .api import YouTubeClient, YouTubeError, validate_channel_id, validate_video_id
 
@@ -183,12 +184,38 @@ def preview_metadata_plan(plan: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+DEFAULT_READBACK_RETRIES = 5
+DEFAULT_READBACK_BACKOFF_SECONDS = 1.5
+
+
+def _verify_readback_snippet(
+    vid: str,
+    expected_snippet: dict[str, Any],
+    rb_snippet: dict[str, Any],
+) -> str | None:
+    """Return a mismatch error message if readback snippet fields differ from expected, else None."""
+    for k, expected_val in expected_snippet.items():
+        actual_val = rb_snippet.get(k)
+        if k == "tags":
+            if list(actual_val or []) != list(expected_val or []):
+                return f"Post-write readback verification failed on {vid}.tags: expected {expected_val!r}, got {actual_val!r}."
+        elif isinstance(expected_val, str) and isinstance(actual_val, str):
+            if actual_val.replace("\r\n", "\n") != expected_val.replace("\r\n", "\n"):
+                return f"Post-write readback verification failed on {vid}.{k}: expected {expected_val!r}, got {actual_val!r}."
+        elif actual_val != expected_val:
+            return f"Post-write readback verification failed on {vid}.{k}: expected {expected_val!r}, got {actual_val!r}."
+    return None
+
+
 def execute_metadata_plan(
     client: YouTubeClient,
     plan: dict[str, Any],
     *,
     expected_plan_sha256: str,
     confirm: bool = False,
+    readback_retries: int = DEFAULT_READBACK_RETRIES,
+    readback_backoff_seconds: float = DEFAULT_READBACK_BACKOFF_SECONDS,
+    _sleep_fn: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Execute a validated metadata update plan with preflight ETag capture, drift rejection, and readback verification."""
     normalized = validate_metadata_plan(plan)
@@ -258,6 +285,9 @@ def execute_metadata_plan(
     results: list[dict[str, Any]] = []
     mutations_applied = 0
 
+    max_attempts = max(1, int(readback_retries))
+    backoff_base = max(0.0, float(readback_backoff_seconds))
+
     for item in prepared_mutations:
         vid = item["videoId"]
         updated_resource = client.update_video_snippet(
@@ -266,34 +296,35 @@ def execute_metadata_plan(
             etag=item["etag"],
         )
         mutations_applied += 1
-        readback_list = client.list_videos_by_ids([vid], part="id,snippet,status")
-        readback_item = readback_list[0] if readback_list else updated_resource
-        rb_snippet = readback_item.get("snippet") if isinstance(readback_item.get("snippet"), dict) else {}
-        rb_status = readback_item.get("status") if isinstance(readback_item.get("status"), dict) else {}
 
-        # Verify updated fields match and untouched preserved fields did not drift
-        for k, expected_val in item["mergedSnippet"].items():
-            actual_val = rb_snippet.get(k)
-            if k == "tags":
-                if list(actual_val or []) != list(expected_val or []):
-                    raise YouTubeError(
-                        f"Post-write readback verification failed on {vid}.tags: expected {expected_val!r}, got {actual_val!r}."
-                    )
-            elif isinstance(expected_val, str) and isinstance(actual_val, str):
-                if actual_val.replace("\r\n", "\n") != expected_val.replace("\r\n", "\n"):
-                    raise YouTubeError(
-                        f"Post-write readback verification failed on {vid}.{k}: expected {expected_val!r}, got {actual_val!r}."
-                    )
-            elif actual_val != expected_val:
-                raise YouTubeError(
-                    f"Post-write readback verification failed on {vid}.{k}: expected {expected_val!r}, got {actual_val!r}."
-                )
         before_priv = before_snapshot[vid]["privacyStatus"]
-        after_priv = rb_status.get("privacyStatus")
-        if before_priv and after_priv and before_priv != after_priv:
-            raise YouTubeError(
-                f"Forbidden privacyStatus drift on {vid}: was {before_priv!r}, read back {after_priv!r}."
-            )
+        readback_item: dict[str, Any] = updated_resource
+        after_priv: Any = None
+        last_mismatch: str | None = None
+        attempts_used = 0
+
+        for attempt in range(1, max_attempts + 1):
+            attempts_used = attempt
+            if attempt > 1 and backoff_base > 0:
+                _sleep_fn(backoff_base * (attempt - 1))
+            readback_list = client.list_videos_by_ids([vid], part="id,snippet,status")
+            readback_item = readback_list[0] if readback_list else updated_resource
+            rb_snippet = readback_item.get("snippet") if isinstance(readback_item.get("snippet"), dict) else {}
+            rb_status = readback_item.get("status") if isinstance(readback_item.get("status"), dict) else {}
+
+            after_priv = rb_status.get("privacyStatus")
+            if before_priv and after_priv and before_priv != after_priv:
+                raise YouTubeError(
+                    f"Forbidden privacyStatus drift on {vid}: was {before_priv!r}, read back {after_priv!r}."
+                )
+
+            # Verify updated fields match and untouched preserved fields did not drift
+            last_mismatch = _verify_readback_snippet(vid, item["mergedSnippet"], rb_snippet)
+            if last_mismatch is None:
+                break
+
+        if last_mismatch is not None:
+            raise YouTubeError(f"{last_mismatch} (after {attempts_used} readback attempt(s))")
 
         results.append(
             {
@@ -303,6 +334,7 @@ def execute_metadata_plan(
                 "after_etag": readback_item.get("etag"),
                 "updated_fields": sorted(item["changes"].keys()),
                 "privacy_preserved": after_priv == before_priv,
+                "readback_attempts": attempts_used,
             }
         )
 
