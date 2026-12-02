@@ -80,6 +80,28 @@ class OptionalVpnTests(unittest.TestCase):
             recover.assert_not_called()
             shutdown.assert_not_called()
 
+    def test_doctor_reports_ytdlp_ejs_as_advisory_and_help_is_cross_platform(self):
+        from legends_ytdlp.cli import build_parser
+
+        with patch(
+            'legends_ytdlp.doctor.find_ytdlp_ejs',
+            return_value=ToolInfo('yt-dlp-ejs', None, None, False, 'yt_dlp_ejs not installed (advisory)'),
+        ):
+            checks = run_doctor(offline=True)
+            ejs_checks = [c for c in checks if c.name == 'yt-dlp-ejs']
+            self.assertEqual(len(ejs_checks), 1)
+            self.assertFalse(ejs_checks[0].ok)
+            self.assertFalse(ejs_checks[0].required)
+            self.assertTrue(overall_ok(checks))
+
+        parser = build_parser()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            with self.assertRaises(SystemExit):
+                parser.parse_args(['yt-dlp', '--help'])
+        help_text = buf.getvalue()
+        self.assertNotIn('Windows yt-dlp.exe', help_text)
+
 
 if __name__ == '__main__':
     unittest.main()

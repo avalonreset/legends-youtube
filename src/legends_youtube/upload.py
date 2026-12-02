@@ -22,7 +22,7 @@ from .api import (
     validate_channel_id,
 )
 
-MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024  # 2 MB YouTube Data API thumbnails.set limit
+MAX_THUMBNAIL_BYTES = 50 * 1024 * 1024  # 50 MB YouTube Data API thumbnails.set limit (raised 2026-09-14)
 MAX_VIDEO_BYTES = 256 * 1024 * 1024 * 1024  # 256 GB YouTube upload limit
 DEFAULT_CHUNK_BYTES = 8 * 1024 * 1024
 
@@ -75,7 +75,7 @@ def _parse_jpeg_dimensions(data: bytes) -> tuple[int, int] | None:
 
 
 def inspect_thumbnail(path: str | Path) -> dict[str, Any]:
-    """Validate a YouTube thumbnail file (PNG or JPEG, <= 2 MB, dimensions and aspect ratio) using pure stdlib."""
+    """Validate a YouTube thumbnail file (PNG or JPEG, <= 50 MB, dimensions and 16:9 / 9:16 Shorts / 1:1 aspect ratio) using pure stdlib."""
     raw_path = Path(path).expanduser()
     _reject_symlink_chain(raw_path)
     resolved = raw_path.resolve()
@@ -86,7 +86,7 @@ def inspect_thumbnail(path: str | Path) -> dict[str, Any]:
         raise YouTubeError(f"Thumbnail file is empty: {resolved}")
     if size > MAX_THUMBNAIL_BYTES:
         raise YouTubeError(
-            f"Thumbnail exceeds YouTube Data API 2 MB (2,097,152 bytes) limit: {size} bytes ({resolved.name})"
+            f"Thumbnail exceeds YouTube Data API 50 MB (52,428,800 bytes) limit: {size} bytes ({resolved.name})"
         )
 
     header = resolved.read_bytes()
@@ -108,12 +108,20 @@ def inspect_thumbnail(path: str | Path) -> dict[str, Any]:
 
     ratio = round(width / height, 4)
     is_16_9 = abs(ratio - (16.0 / 9.0)) <= 0.02
+    is_9_16 = abs(ratio - (9.0 / 16.0)) <= 0.02
     is_square = width == height
     warnings: list[str] = []
-    if width < 1280 or height < 720:
+    if is_9_16:
+        if width < 720 or height < 1280:
+            warnings.append(
+                f"Resolution {width}x{height} is below YouTube Shorts recommended 720x1280 minimum."
+            )
+    elif width < 1280 or height < 720:
         warnings.append(f"Resolution {width}x{height} is below YouTube's recommended 1280x720 minimum.")
-    if not (is_16_9 or is_square):
-        warnings.append(f"Aspect ratio {width}x{height} ({ratio}) is neither 16:9 widescreen nor 1:1 square.")
+    if not (is_16_9 or is_9_16 or is_square):
+        warnings.append(
+            f"Aspect ratio {width}x{height} ({ratio}) is not 16:9 widescreen, 9:16 Shorts vertical, or 1:1 square."
+        )
 
     return {
         "valid": True,
@@ -123,6 +131,8 @@ def inspect_thumbnail(path: str | Path) -> dict[str, Any]:
         "height": height,
         "aspect_ratio": ratio,
         "is_16_9": is_16_9,
+        "is_9_16": is_9_16,
+        "is_square": is_square,
         "bytes": size,
         "max_bytes": MAX_THUMBNAIL_BYTES,
         "sha256": hashlib.sha256(header).hexdigest(),
@@ -166,6 +176,7 @@ def freeze_draft_plan(
     category_id: str = "27",
     language: str = "en",
     notify_subscribers: bool = False,
+    paid_product_placement: bool = False,
 ) -> dict[str, Any]:
     """Create a SHA-256 hash-locked private-draft upload plan after verifying all 4 local assets."""
     clean_channel_id = validate_channel_id(channel_id)
@@ -227,6 +238,9 @@ def freeze_draft_plan(
         "notifySubscribers": bool(notify_subscribers),
         "selfDeclaredMadeForKids": False,
         "containsSyntheticMedia": False,
+        "paidProductPlacementDetails": {
+            "hasPaidProductPlacement": bool(paid_product_placement),
+        },
         "paths": paths,
         "bytes": bytes_map,
         "sha256": sha256_map,
@@ -296,6 +310,11 @@ def build_resumable_insert_body(plan: dict[str, Any]) -> dict[str, Any]:
     """Construct the YouTube Data API v3 videos.insert JSON body for a private draft."""
     if plan.get("privacyStatus") != "private":
         raise YouTubeError("Refusing to build upload body with non-private privacyStatus.")
+    raw_ppp = plan.get("paidProductPlacementDetails")
+    if isinstance(raw_ppp, dict):
+        has_ppp = bool(raw_ppp.get("hasPaidProductPlacement", False))
+    else:
+        has_ppp = bool(plan.get("hasPaidProductPlacement", False))
     return {
         "snippet": {
             "title": plan["title"],
@@ -310,6 +329,9 @@ def build_resumable_insert_body(plan: dict[str, Any]) -> dict[str, Any]:
             "publicStatsViewable": True,
             "selfDeclaredMadeForKids": False,
             "containsSyntheticMedia": False,
+        },
+        "paidProductPlacementDetails": {
+            "hasPaidProductPlacement": has_ppp,
         },
     }
 
@@ -354,7 +376,7 @@ def execute_private_draft_upload(
     body_bytes = json.dumps(build_resumable_insert_body(plan)).encode("utf-8")
 
     init_url = (
-        f"{client.upload_base_url}/videos?uploadType=resumable&part=snippet,status"
+        f"{client.upload_base_url}/videos?uploadType=resumable&part=snippet,status,paidProductPlacementDetails"
         f"&notifySubscribers={'true' if plan.get('notifySubscribers', False) else 'false'}"
     )
     client._validate_api_url(init_url)

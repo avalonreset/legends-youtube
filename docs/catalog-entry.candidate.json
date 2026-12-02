@@ -2,7 +2,7 @@
   "id": "legends-youtube",
   "name": "Legends YouTube",
   "repo": "avalonreset/legends-youtube",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "summary": "Unified YouTube Data API v3, Analytics API v2, Studio packaging, and verified yt-dlp media archiving CLI: 2-unit channel inventory, 0-quota outlier and public readback radar, Perfect Video Score idea scoring, lossless ETag-guarded metadata updates, SHA-256 frozen private-draft uploads, anonymous yt-dlp capture and ffprobe stream verification, GPU word ledgers and FFmpeg clip plans, and an 18-file Empire knowledge pack.",
   "domains": [
     "youtube",
@@ -25,7 +25,7 @@
     "Probe channel and playlist metadata into a reviewable items.jsonl ledger before downloading, enforce anonymous no-cookie yt-dlp.conf SHA-256 allowlists, and verify every media stream with ffprobe",
     "Demux audio for local GPU Parakeet ASR (CrispASR) and NeMo Forced Aligner word ledgers, search exact spoken phrases, render frame-accurate FFmpeg clip plans, and export Obsidian transcript vaults",
     "Score pre-recording video candidates with the Perfect Video Score formula, benchmark CTR/APV/mid-roll metrics against dated YouTube Help thresholds, and correlate retention curves with spoken transcript lines",
-    "Validate YouTube description chapters, Studio video quizzes (ytve-posts-modal), custom PNG/JPEG thumbnails (<= 2 MB), Shorts Related-video isolation guards, and SHA-256 frozen private-draft resumable uploads"
+    "Validate YouTube description chapters, Studio video quizzes (ytve-posts-modal), custom PNG/JPEG thumbnails (<= 50 MB, 16:9 / 9:16 Shorts / 1:1), Shorts Related-video isolation guards, and SHA-256 frozen private-draft resumable uploads with explicit paidProductPlacementDetails"
   ],
   "examples": [
     "Inventory my YouTube channel and generate a lossless metadata plan to migrate legacy description links without wiping video tags",

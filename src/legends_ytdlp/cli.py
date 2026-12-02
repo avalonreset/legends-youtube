@@ -1358,10 +1358,10 @@ def build_parser() -> argparse.ArgumentParser:
     ytdlp = sub.add_parser("yt-dlp", help="Manage yt-dlp")
     ytdlp_sub = ytdlp.add_subparsers(dest="ytdlp_command", required=True)
 
-    ytdlp_install = ytdlp_sub.add_parser("install", help="Download official stable Windows yt-dlp.exe")
+    ytdlp_install = ytdlp_sub.add_parser("install", help="Download official stable yt-dlp binary for this platform (SHA-256 verified)")
     ytdlp_install.set_defaults(func=cmd_ytdlp_install)
 
-    ytdlp_update = ytdlp_sub.add_parser("update", help="Refresh the managed official stable Windows yt-dlp.exe")
+    ytdlp_update = ytdlp_sub.add_parser("update", help="Refresh the managed official stable yt-dlp binary for this platform (SHA-256 verified)")
     ytdlp_update.set_defaults(func=cmd_ytdlp_install)
 
     ytdlp_version = ytdlp_sub.add_parser("version", help="Show yt-dlp version")

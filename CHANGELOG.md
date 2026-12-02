@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 (2026-12-02)
+
+- Retry stale YouTube Data API v3 readbacks with bounded exponential backoff in `metadata-apply` while failing closed immediately on `privacyStatus` drift.
+- Raised `MAX_THUMBNAIL_BYTES` from 2 MB to 50 MB (per 2026-09-14 `thumbnails.set` revision) and added 9:16 Shorts custom thumbnail support (`720x1280`+ without false aspect-ratio warnings) in `thumbnail-check`.
+- Added explicit `paidProductPlacementDetails` (`{"hasPaidProductPlacement": False}` default, opt-in `--paid-product-placement` flag on `draft-freeze`) to `videos.insert` payloads per the 2026-11-16 API policy change, and added explicit regression tests locking `privacyStatus="private"` across `upload.py` and `metadata.py`.
+- Exposed `videos.batchGetStats` in `quota.py` (`ENDPOINT_COSTS`: 1 unit in its own dedicated 10,000/day granular bucket off the main quota pool), `YouTubeClient.batch_get_video_stats`, and CLI `batch-stats`.
+- Surfaced the 2026-11-16 TV co-views metric boundary note in `analytics-audit`, `packaging-audit`, `batch-stats`, and `docs/AGENT-RECIPE.md`.
+- Tightened `yt-dlp` dependency to `yt-dlp[default]>=2026.10.26` (mitigating certifi `GHSA-6q48-6c7w-9gw2` and brotli `GHSA-9v8h-qqgm-4m35` and bundling `yt-dlp-ejs`), enforced `MIN_SAFE_YTDLP_VERSION = (2026, 10, 26)` in `legends_ytdlp`, added advisory `yt_dlp_ejs` reporting in `legends-yt-dlp doctor`, and fixed cross-platform help text in `legends_ytdlp/cli.py`.
+- Added `*.words.jsonl` word-ledger ingestion to `load_transcript_segments` so `legends-yt-dlp` word ledgers feed directly into `transcript-package` and `retention-xray`.
+- Added machine-readable `routes.json` at repository root covering both `legends-youtube` and `legends-yt-dlp` commands with quota and cost metadata, and synced the vendored `cto-legends` router skill pin (`ff90a8bd2348`).
+
 ## 0.2.1 (2026-11-22)
 
 - Sync vendored `cto-legends` router skill pin (`69ddc4f68faa`), enforce LF line endings via `.gitattributes`, and standardize release artifact checksums.

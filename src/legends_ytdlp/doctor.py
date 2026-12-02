@@ -11,7 +11,7 @@ from .mullvad import (
     status as mullvad_status,
 )
 from .paths import PROJECT_ROOT
-from .tools import ToolInfo, find_ffmpeg, find_js_runtime, find_mullvad, find_ytdlp
+from .tools import ToolInfo, find_ffmpeg, find_js_runtime, find_mullvad, find_ytdlp, find_ytdlp_ejs
 
 
 @dataclass(frozen=True)
@@ -43,6 +43,14 @@ def mullvad_setting_check(name: str, raw: str, ok: bool, expected: str) -> Check
     return Check(name, ok, detail)
 
 
+def ejs_check(tool: ToolInfo) -> Check:
+    """Advisory check for yt_dlp_ejs JS challenge-solver availability (non-blocking)."""
+    if tool.ok:
+        version = f" ({tool.version})" if tool.version else ""
+        return Check(tool.name, True, f"{tool.detail}{version}", required=False)
+    return Check(tool.name, False, tool.detail, required=False)
+
+
 def run_doctor(
     *,
     production: bool = False,
@@ -54,6 +62,7 @@ def run_doctor(
     checks = [
         tool_check(find_ytdlp(), required=need_tools),
         tool_check(find_ffmpeg(), required=need_tools),
+        ejs_check(find_ytdlp_ejs()),
     ]
     if offline or not (with_vpn or production):
         return checks

@@ -12,6 +12,12 @@ CTR_FLOOR = 0.02
 CTR_CEILING = 0.10
 RETENTION_TARGET_APV = 0.50
 MIDROLL_MIN_SECONDS = 480
+CO_VIEWS_METRIC_BOUNDARY_DATE = "2026-11-16"
+CO_VIEWS_METRIC_BOUNDARY_NOTE = (
+    "Metric boundary (2026-11-16): YouTube Data API viewCount and YouTube Analytics "
+    "views/estimatedMinutesWatched include TV co-views on and after 2026-11-16; "
+    "do not compare pre-2026-11-16 and post-2026-11-16 view or watch-time baselines without segmenting."
+)
 
 REQUIRED_EXPORT_KEYS = ("video_id", "title", "length_seconds", "impressions", "views")
 
@@ -98,6 +104,7 @@ def channel_health(records: list[dict[str, Any]]) -> dict[str, Any]:
             "blended_rpm_usd": 0.0,
             "subs_per_1k_views": 0.0,
             "flags": ["no videos in export"],
+            "metric_notes": [CO_VIEWS_METRIC_BOUNDARY_NOTE],
         }
 
     total_views = sum(r["views"] for r in records)
@@ -141,6 +148,7 @@ def channel_health(records: list[dict[str, Any]]) -> dict[str, Any]:
         "blended_rpm_usd": blended_rpm,
         "subs_per_1k_views": subs_per_1k,
         "flags": flags,
+        "metric_notes": [CO_VIEWS_METRIC_BOUNDARY_NOTE],
     }
 
 
@@ -150,7 +158,13 @@ def packaging_audit(records: list[dict[str, Any]], min_impressions: float = 1000
         raise ValueError("min_impressions must be a finite number.")
     eligible = [r for r in records if r["format"] == "long" and r["impressions"] >= min_impressions]
     if not eligible:
-        return {"candidate_count": 0, "median_ctr": 0.0, "decision_rule": "watch_time_share", "candidates": []}
+        return {
+            "candidate_count": 0,
+            "median_ctr": 0.0,
+            "decision_rule": "watch_time_share",
+            "candidates": [],
+            "metric_notes": [CO_VIEWS_METRIC_BOUNDARY_NOTE],
+        }
 
     sorted_ctrs = sorted(r["impressions_ctr"] for r in eligible)
     mid = len(sorted_ctrs) // 2
@@ -175,6 +189,7 @@ def packaging_audit(records: list[dict[str, Any]], min_impressions: float = 1000
         "median_ctr": round(median_ctr, 4),
         "decision_rule": "watch_time_share (YouTube Help 13861714)",
         "candidates": candidates,
+        "metric_notes": [CO_VIEWS_METRIC_BOUNDARY_NOTE],
     }
 
 
@@ -235,6 +250,14 @@ def render_scorecard_markdown(records: list[dict[str, Any]], *, channel_name: st
             )
     else:
         lines.append("- No long-form videos below median CTR with >= 1,000 impressions.")
+    lines.extend(
+        [
+            "",
+            "## Metric Notes",
+            "",
+            f"- {CO_VIEWS_METRIC_BOUNDARY_NOTE}",
+        ]
+    )
     return "\n".join(lines) + "\n"
 
 

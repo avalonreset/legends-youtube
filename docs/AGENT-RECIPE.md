@@ -23,19 +23,20 @@ legends-youtube doctor --live --expected-channel-id UC_x5XG1OV2P6uZZ5FSM9Ttw --j
 
 ## 2. Quota Cost Calculation Before Any API Batch (`quota-plan`)
 
-Before executing channel-wide inventory or write batches, calculate exact unit usage against the 10,000-unit daily pool and 2026-06-01 granular caps (`100` `search.list`/day, `100` `videos.insert`/day):
+Before executing channel-wide inventory or write batches, calculate exact unit usage against the 10,000-unit daily pool, 2026-06-01 granular caps (`100` `search.list`/day, `100` `videos.insert`/day), and the dedicated 10,000/day `videos.batchGetStats` granular bucket (off the main pool):
 
 ```bash
-legends-youtube quota-plan --inventory-videos 100 --metadata-updates 50 --json
+legends-youtube quota-plan --inventory-videos 100 --metadata-updates 50 --batch-stats-calls 20 --json
 ```
 
-## 3. Low-Quota Channel Inventory, Video Inspection & Zero-Quota Radar (`channel-inventory`, `video-inspect`, `public-readback`, `channel-outliers`)
+## 3. Low-Quota Channel Inventory, Video Inspection, Batch Stats & Zero-Quota Radar (`channel-inventory`, `video-inspect`, `batch-stats`, `public-readback`, `channel-outliers`)
 
-Always inventory a channel via its `relatedPlaylists.uploads` playlist (`2` units per 50 videos), never via `search.list`:
+Always inventory a channel via its `relatedPlaylists.uploads` playlist (`2` units per 50 videos), never via `search.list`. For read-only statistics sweeps off the main 10,000-unit pool, use `batch-stats` (`videos.batchGetStats`, 1 unit per 50 video IDs in its own dedicated 10,000/day granular bucket):
 
 ```bash
 legends-youtube channel-inventory --mine --output channel-inventory.json
 legends-youtube video-inspect --video-ids dQw4w9WgXcQ,VidLong0001 --json
+legends-youtube batch-stats --video-ids dQw4w9WgXcQ,VidLong0001 --json
 
 # Zero-quota, zero-credential public video verification and RSS outlier radar
 legends-youtube public-readback --video-id dQw4w9WgXcQ --json
@@ -48,11 +49,11 @@ legends-youtube channel-outliers --channel-id UC_x5XG1OV2P6uZZ5FSM9Ttw --thresho
 # Score a video candidate before recording (Perfect Video Score + Goldilocks timing + 9-point fit filter)
 legends-youtube score-idea --title "I Built an Agentic System to Score YouTube Ideas" --days-since-catalyst 14 --fit-checks 8 --json
 
-# Compile a transcript (.json/.srt/.vtt/.txt) into validated chapters, Shorts gem-cuts, and a Release Workbench
-legends-youtube transcript-package --transcript transcript.json --title "My Video Title" --json
+# Compile a transcript (.json/.words.jsonl/.srt/.vtt/.txt) into validated chapters, Shorts gem-cuts, and a Release Workbench
+legends-youtube transcript-package --transcript transcript.words.jsonl --title "My Video Title" --json
 
 # Correlate a retention curve (elapsedVideoTimeRatio) with exact spoken sentences in the transcript
-legends-youtube retention-xray --transcript transcript.json --retention-file retention.json --json
+legends-youtube retention-xray --transcript transcript.words.jsonl --retention-file retention.json --json
 ```
 
 ## 5. Preview-First `yt-dlp` Media Probing, Anonymous Capture & GPU Word-Ledger Clips (`legends-yt-dlp` / `legends-youtube yt-dlp`)
@@ -134,6 +135,8 @@ legends-youtube comments-triage \
 
 ## 8. Sourced Channel Health Scorecard & Packaging A/B Tests (`analytics-audit`, `packaging-audit`)
 
+**2026-11-16 TV Co-Views Metric Boundary:** Starting `2026-11-16`, YouTube Data API `viewCount` and YouTube Analytics `views` and `estimatedMinutesWatched` include living-room TV co-views. Do not compare pre-`2026-11-16` and post-`2026-11-16` view or watch-time baselines directly without segmenting date windows around `2026-11-16`. Both `analytics-audit` and `packaging-audit` attach this boundary notice under `metric_notes`.
+
 ```bash
 # Offline Studio export JSON
 legends-youtube analytics-audit --export studio-export.json --channel-name "Channel" --markdown --json
@@ -145,6 +148,8 @@ legends-youtube analytics-audit --live --start-date 2026-01-01 --end-date 2026-0
 
 ## 9. Chapters, Studio Video Quizzes, Shorts Related-Video Guards & Thumbnail Validation (`chapters-lint`, `quiz-lint`, `thumbnail-check`, `related-guard`, `house-style-lint`)
 
+`thumbnail-check` enforces YouTube's `50 MB` (`52,428,800` bytes) `thumbnails.set` limit and accepts `16:9` widescreen (`>= 1280x720`), `9:16` Shorts vertical (`>= 720x1280`), and `1:1` square thumbnails without false aspect-ratio warnings.
+
 ```bash
 legends-youtube chapters-lint --description-file description.txt --duration-seconds 1800 --json
 legends-youtube quiz-lint --quizzes-file quizzes.json --duration-seconds 1800 --json
@@ -155,7 +160,7 @@ legends-youtube house-style-lint --title "I made God's grace visible in ai" --js
 
 ## 10. SHA-256 Frozen Private-Draft Upload (`draft-freeze`, `draft-upload`)
 
-Uploads are strictly locked to `privacyStatus="private"`:
+Uploads are strictly locked to `privacyStatus="private"` (load-bearing after the `2026-11-02` public-default API change) and always send explicit `paidProductPlacementDetails` (`{"hasPaidProductPlacement": false}` by default; pass `--paid-product-placement` to opt in, per the `2026-11-16` API policy):
 
 ```bash
 legends-youtube draft-freeze \

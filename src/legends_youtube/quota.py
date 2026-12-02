@@ -7,12 +7,14 @@ from typing import Any
 DEFAULT_DAILY_POOL_UNITS = 10_000
 GRANULAR_SEARCH_DAILY_CAP = 100
 GRANULAR_UPLOAD_DAILY_CAP = 100
+GRANULAR_BATCH_STATS_DAILY_CAP = 10_000
 RECOMMENDED_SAFETY_RESERVE_UNITS = 500
 
 ENDPOINT_COSTS: dict[str, int] = {
     "channels.list": 1,
     "playlistItems.list": 1,
     "videos.list": 1,
+    "videos.batchGetStats": 1,
     "playlists.list": 1,
     "commentThreads.list": 1,
     "comments.list": 1,
@@ -79,6 +81,7 @@ def plan_quota_budget(
     caption_updates: int = 0,
     draft_uploads: int = 0,
     search_queries: int = 0,
+    batch_stats_calls: int = 0,
     daily_limit: int = DEFAULT_DAILY_POOL_UNITS,
     safety_reserve: int = RECOMMENDED_SAFETY_RESERVE_UNITS,
     include_preflight_and_readback: bool = True,
@@ -122,6 +125,10 @@ def plan_quota_budget(
 
     search_count = max(0, int(search_queries))
     search_units = search_count * ENDPOINT_COSTS["search.list"]
+
+    # videos.batchGetStats (2026-06-03) costs 1 unit from its own dedicated 10,000/day granular bucket, off the main pool.
+    batch_stats_count = max(0, int(batch_stats_calls))
+    batch_stats_dedicated_units = batch_stats_count * ENDPOINT_COSTS["videos.batchGetStats"]
 
     total_pool_units = (
         inventory_units
@@ -170,6 +177,8 @@ def plan_quota_budget(
         days_needed = max(days_needed, math.ceil(search_count / GRANULAR_SEARCH_DAILY_CAP))
     if upload_count > GRANULAR_UPLOAD_DAILY_CAP:
         days_needed = max(days_needed, math.ceil(upload_count / GRANULAR_UPLOAD_DAILY_CAP))
+    if batch_stats_count > GRANULAR_BATCH_STATS_DAILY_CAP:
+        days_needed = max(days_needed, math.ceil(batch_stats_count / GRANULAR_BATCH_STATS_DAILY_CAP))
 
     warnings: list[str] = []
     if total_pool_units > usable_daily:
@@ -184,6 +193,10 @@ def plan_quota_budget(
         warnings.append(
             f"draft_uploads={upload_count} exceeds the 2026-06-01 granular cap of {GRANULAR_UPLOAD_DAILY_CAP} videos.insert calls/day."
         )
+    if batch_stats_count > GRANULAR_BATCH_STATS_DAILY_CAP:
+        warnings.append(
+            f"batch_stats_calls={batch_stats_count} exceeds the dedicated granular cap of {GRANULAR_BATCH_STATS_DAILY_CAP} videos.batchGetStats calls/day."
+        )
 
     return {
         "daily_limit_units": limit_int,
@@ -192,7 +205,8 @@ def plan_quota_budget(
         "total_estimated_units": total_pool_units,
         "fits_in_single_day": total_pool_units <= usable_daily
         and search_count <= GRANULAR_SEARCH_DAILY_CAP
-        and upload_count <= GRANULAR_UPLOAD_DAILY_CAP,
+        and upload_count <= GRANULAR_UPLOAD_DAILY_CAP
+        and batch_stats_count <= GRANULAR_BATCH_STATS_DAILY_CAP,
         "estimated_days_required": days_needed,
         "breakdown": {
             "inventory_units": inventory_units,
@@ -202,6 +216,7 @@ def plan_quota_budget(
             "caption_update_units": cap_upd_units,
             "draft_upload_units": upload_units,
             "search_units": search_units,
+            "batch_stats_dedicated_units": batch_stats_dedicated_units,
         },
         "safe_daily_capacities": {
             "max_guarded_metadata_updates_per_day": max_meta_updates_per_day,
@@ -209,6 +224,7 @@ def plan_quota_budget(
             "max_caption_inserts_per_day": max_captions_per_day,
             "max_search_list_calls_per_day": GRANULAR_SEARCH_DAILY_CAP,
             "max_video_uploads_per_day": min(GRANULAR_UPLOAD_DAILY_CAP, usable_daily // max(1, per_upload_units)),
+            "max_batch_get_stats_calls_per_day": GRANULAR_BATCH_STATS_DAILY_CAP,
         },
         "inventory_comparison": inv,
         "recommended_waves": waves,

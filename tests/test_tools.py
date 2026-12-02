@@ -3,15 +3,19 @@ from datetime import date
 from pathlib import Path
 
 from legends_ytdlp.tools import (
+    MIN_SAFE_YTDLP_VERSION,
     SafeGitHubRedirectHandler,
     compare_ytdlp_versions,
     download_file,
     expected_sha256_from_sums,
     fetch_upstream_ytdlp_version,
+    find_ytdlp,
+    find_ytdlp_ejs,
     parse_ytdlp_release_date,
     upstream_ytdlp_asset_name,
     validate_github_https_url,
     ytdlp_age_days,
+    ytdlp_security_floor_detail,
     ytdlp_stale_detail,
 )
 
@@ -137,3 +141,41 @@ class ToolTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     install_ytdlp()
                 self.assertFalse((tmp_dir / "yt-dlp.exe").exists())
+
+    def test_ytdlp_security_floor_and_find_ytdlp_fallback(self) -> None:
+        from unittest.mock import patch
+
+        self.assertEqual(MIN_SAFE_YTDLP_VERSION, (2026, 10, 26))
+        old_detail = ytdlp_security_floor_detail(Path("yt-dlp"), "2026.10.20")
+        self.assertIsNotNone(old_detail)
+        self.assertIn("2026.10.26", old_detail or "")
+        self.assertIn("GHSA-6q48-6c7w-9gw2", old_detail or "")
+        self.assertIsNotNone(ytdlp_security_floor_detail(Path("yt-dlp"), "2026.10.25"))
+        self.assertIsNone(ytdlp_security_floor_detail(Path("yt-dlp"), "2026.10.26"))
+        self.assertIsNone(ytdlp_security_floor_detail(Path("yt-dlp"), "2026.11.23"))
+
+        # find_ytdlp rejects vulnerable binary when it is the only candidate
+        with (
+            patch("legends_ytdlp.tools._candidate_from_env", return_value=Path("yt-dlp")),
+            patch("legends_ytdlp.tools.version_for", return_value="2026.10.15"),
+        ):
+            info = find_ytdlp()
+            self.assertFalse(info.ok)
+            self.assertIn("2026.10.26", info.detail)
+
+    def test_find_ytdlp_ejs_detection(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        with patch("legends_ytdlp.tools.importlib.util.find_spec", return_value=None):
+            missing = find_ytdlp_ejs()
+            self.assertFalse(missing.ok)
+            self.assertIn("yt_dlp_ejs", missing.detail)
+
+        with (
+            patch("legends_ytdlp.tools.importlib.util.find_spec", return_value=SimpleNamespace(origin="yt_dlp_ejs/__init__.py")),
+            patch("legends_ytdlp.tools.importlib.metadata.version", return_value="0.8.0"),
+        ):
+            present = find_ytdlp_ejs()
+            self.assertTrue(present.ok)
+            self.assertEqual(present.version, "0.8.0")

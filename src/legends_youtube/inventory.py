@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import urllib.error
 import urllib.parse
@@ -225,6 +226,43 @@ def inspect_videos(client: YouTubeClient, video_ids: list[str]) -> dict[str, Any
         "found_count": len(ordered),
         "missing_video_ids": missing,
         "videos": ordered,
+    }
+
+
+def batch_get_stats(client: YouTubeClient, video_ids: list[str]) -> dict[str, Any]:
+    """Read-only video statistics sweep via videos.batchGetStats (1 unit/50 IDs from dedicated 10k/day bucket)."""
+    cleaned = [validate_video_id(v) for v in video_ids if v.strip()]
+    if not cleaned:
+        raise YouTubeError("Provide at least one valid 11-character YouTube video ID.")
+    raw_items = client.batch_get_video_stats(cleaned)
+    found_map: dict[str, dict[str, Any]] = {}
+    for item in raw_items:
+        vid = str(item.get("id") or item.get("videoId") or "").strip()
+        if not vid:
+            continue
+        stats_obj = item.get("statistics") if isinstance(item.get("statistics"), dict) else item
+        found_map[vid] = {
+            "video_id": vid,
+            "views": int(stats_obj.get("viewCount") or 0),
+            "likes": int(stats_obj.get("likeCount") or 0),
+            "comments": int(stats_obj.get("commentCount") or 0),
+            "favorites": int(stats_obj.get("favoriteCount") or 0),
+        }
+    ordered = [found_map[vid] for vid in cleaned if vid in found_map]
+    missing = [vid for vid in cleaned if vid not in found_map]
+    return {
+        "endpoint": "videos.batchGetStats",
+        "quota_bucket": "dedicated_granular_10k_per_day",
+        "main_pool_quota_cost": 0,
+        "estimated_dedicated_units": math.ceil(len(cleaned) / 50),
+        "requested_count": len(cleaned),
+        "found_count": len(ordered),
+        "missing_video_ids": missing,
+        "metric_boundary_note": (
+            "Metric boundary (2026-11-16): YouTube Data API viewCount includes TV co-views on and after "
+            "2026-11-16; segment comparisons across that date."
+        ),
+        "stats": ordered,
     }
 
 

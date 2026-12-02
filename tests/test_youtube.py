@@ -56,6 +56,7 @@ from legends_youtube.intelligence import (
 )
 from legends_youtube.inventory import (
     _extract_balanced_json,
+    batch_get_stats,
     extract_chapter_lines,
     extract_urls,
     normalize_api_video_item,
@@ -70,7 +71,12 @@ from legends_youtube.metadata import (
     preview_metadata_plan,
     validate_metadata_plan,
 )
-from legends_youtube.quota import inventory_quota_cost, plan_quota_budget
+from legends_youtube.quota import (
+    ENDPOINT_COSTS,
+    GRANULAR_BATCH_STATS_DAILY_CAP,
+    inventory_quota_cost,
+    plan_quota_budget,
+)
 from legends_youtube.resources import resolve as resolve_resources
 from legends_youtube.studio_lint import (
     audit_description_links,
@@ -81,7 +87,10 @@ from legends_youtube.studio_lint import (
     validate_related_video_guard,
 )
 from legends_youtube.upload import (
+    MAX_THUMBNAIL_BYTES,
+    _canonical_draft_plan_sha256,
     _video_mime_type,
+    build_resumable_insert_body,
     execute_private_draft_upload,
     freeze_draft_plan,
     inspect_thumbnail,
@@ -1133,6 +1142,402 @@ class UploadAndCliTests(unittest.TestCase):
 
             self.assertEqual(cli_main(["clips", "plan", "batches/b1/manifest.json", "--query", "agent"]), 0)
             mock_ytdlp_main.assert_called_with(["intelligence", "clips", "plan", "batches/b1/manifest.json", "--query", "agent"])
+
+    def test_v030_thumbnail_50mb_limit_and_shorts_9_16_support(self) -> None:
+        self.assertEqual(MAX_THUMBNAIL_BYTES, 50 * 1024 * 1024)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 3 MB PNG (exceeded old 2 MB limit, well inside 50 MB limit)
+            big_png = root / "thumb_3mb.png"
+            big_png.write_bytes(_make_minimal_png(1920, 1080) + b"\x00" * (3 * 1024 * 1024))
+            info_3mb = inspect_thumbnail(big_png)
+            self.assertTrue(info_3mb["valid"])
+            self.assertEqual(info_3mb["max_bytes"], 50 * 1024 * 1024)
+            self.assertTrue(info_3mb["is_16_9"])
+            self.assertFalse(info_3mb["is_9_16"])
+            self.assertEqual(info_3mb["warnings"], [])
+
+            # Shorts 9:16 custom thumbnails (720x1280 and 1080x1920) produce zero false warnings
+            for w, h in ((720, 1280), (1080, 1920)):
+                shorts_thumb = root / f"shorts_{w}x{h}.png"
+                shorts_thumb.write_bytes(_make_minimal_png(w, h))
+                s_info = inspect_thumbnail(shorts_thumb)
+                self.assertTrue(s_info["valid"])
+                self.assertTrue(s_info["is_9_16"])
+                self.assertFalse(s_info["is_16_9"])
+                self.assertEqual(s_info["warnings"], [])
+
+            # Low-res 9:16 warns about 720x1280 resolution, NOT aspect ratio
+            low_shorts = root / "shorts_low.png"
+            low_shorts.write_bytes(_make_minimal_png(360, 640))
+            low_info = inspect_thumbnail(low_shorts)
+            self.assertTrue(low_info["is_9_16"])
+            self.assertTrue(any("720x1280" in w for w in low_info["warnings"]))
+            self.assertFalse(any("Aspect ratio" in w for w in low_info["warnings"]))
+
+            # Over-50 MB thumbnail rejected cleanly without reading full file
+            import stat as stat_mod
+
+            real_stat = low_shorts.stat()
+            fake_stat = unittest.mock.MagicMock()
+            fake_stat.st_size = MAX_THUMBNAIL_BYTES + 1
+            fake_stat.st_mode = stat_mod.S_IFREG | 0o644
+            orig_stat = Path.stat
+
+            def selective_stat(self_path: Path, *args: Any, **kwargs: Any) -> Any:
+                if self_path.name == low_shorts.name and kwargs.get("follow_symlinks", True):
+                    return fake_stat
+                return orig_stat(self_path, *args, **kwargs)
+
+            with patch.object(Path, "stat", autospec=True, side_effect=selective_stat):
+                with self.assertRaisesRegex(YouTubeError, "50 MB"):
+                    inspect_thumbnail(low_shorts)
+
+    def test_v030_paid_product_placement_and_private_status_regression_locks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vid = root / "video.mp4"
+            title = root / "title.txt"
+            desc = root / "description.txt"
+            thumb = root / "thumb.png"
+            vid.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 512)
+            title.write_text("private draft regression guard\n", encoding="utf-8")
+            desc.write_text("00:00 Intro\n01:00 Guard\n02:00 End\n", encoding="utf-8")
+            thumb.write_bytes(_make_minimal_png(1280, 720))
+
+            # Default paidProductPlacementDetails is explicitly False (2026-11-16 policy)
+            frozen_default = freeze_draft_plan(
+                video_path=vid,
+                title_path=title,
+                description_path=desc,
+                thumbnail_path=thumb,
+                channel_id="UC_x5XG1OV2P6uZZ5FSM9Ttw",
+            )
+            self.assertEqual(
+                frozen_default["plan"]["paidProductPlacementDetails"],
+                {"hasPaidProductPlacement": False},
+            )
+            body_default = build_resumable_insert_body(frozen_default["plan"])
+            self.assertEqual(body_default["paidProductPlacementDetails"], {"hasPaidProductPlacement": False})
+            self.assertEqual(body_default["status"]["privacyStatus"], "private")
+
+            # Legacy plan dict missing paidProductPlacementDetails still defaults explicitly to False
+            legacy_plan = dict(frozen_default["plan"])
+            legacy_plan.pop("paidProductPlacementDetails", None)
+            self.assertEqual(
+                build_resumable_insert_body(legacy_plan)["paidProductPlacementDetails"],
+                {"hasPaidProductPlacement": False},
+            )
+
+            # Opt-in --paid-product-placement CLI flag sets hasPaidProductPlacement=True
+            out_buf = io.StringIO()
+            with redirect_stdout(out_buf):
+                rc = cli_main(
+                    [
+                        "draft-freeze",
+                        "--video",
+                        str(vid),
+                        "--title-file",
+                        str(title),
+                        "--description-file",
+                        str(desc),
+                        "--thumbnail",
+                        str(thumb),
+                        "--channel-id",
+                        "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+                        "--paid-product-placement",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            frozen_paid = json.loads(out_buf.getvalue())
+            self.assertEqual(
+                frozen_paid["plan"]["paidProductPlacementDetails"],
+                {"hasPaidProductPlacement": True},
+            )
+            self.assertEqual(
+                build_resumable_insert_body(frozen_paid["plan"])["paidProductPlacementDetails"],
+                {"hasPaidProductPlacement": True},
+            )
+
+            # Load-bearing 2026-11-02 privacyStatus='private' locks in upload.py
+            for bad_status in ("public", "unlisted", "", None):
+                bad_plan = json.loads(json.dumps(frozen_default["plan"]))
+                if bad_status is None:
+                    bad_plan.pop("privacyStatus", None)
+                else:
+                    bad_plan["privacyStatus"] = bad_status
+                bad_envelope = {
+                    "plan_sha256": _canonical_draft_plan_sha256(bad_plan),
+                    "plan": bad_plan,
+                }
+                with self.assertRaisesRegex(YouTubeError, "private"):
+                    verify_frozen_draft_plan(bad_envelope)
+                with self.assertRaisesRegex(YouTubeError, "non-private"):
+                    build_resumable_insert_body(bad_plan)
+
+            # Verify live resumable init URL includes paidProductPlacementDetails part and private status in body
+            live_client = YouTubeClient(access_token="tok")
+            captured: list[urllib.request.Request] = []
+
+            class FakeResp:
+                def __init__(self, status: int, headers: dict[str, str], body: bytes) -> None:
+                    self.status = status
+                    self.headers = headers
+                    self._body = body
+
+                def read(self, _n: int = -1) -> bytes:
+                    return self._body
+
+                def __enter__(self) -> FakeResp:
+                    return self
+
+                def __exit__(self, *args: Any) -> None:
+                    pass
+
+            def fake_open(req: urllib.request.Request, timeout: float = 60.0) -> FakeResp:
+                captured.append(req)
+                if req.get_method() == "POST":
+                    return FakeResp(
+                        200,
+                        {"Location": "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=u1"},
+                        b"",
+                    )
+                return FakeResp(200, {}, json.dumps({"id": "VidPriv0001", "status": {"privacyStatus": "private"}}).encode("utf-8"))
+
+            with (
+                patch.object(live_client, "get_channel", return_value={"id": "UC_x5XG1OV2P6uZZ5FSM9Ttw"}),
+                patch.object(live_client._opener, "open", side_effect=fake_open),
+            ):
+                execute_private_draft_upload(
+                    live_client,
+                    frozen_paid,
+                    confirm_phrase="UPLOAD_PRIVATE_DRAFT UC_x5XG1OV2P6uZZ5FSM9Ttw",
+                    apply=True,
+                )
+            init_req = captured[0]
+            self.assertIn("part=snippet,status,paidProductPlacementDetails", init_req.full_url)
+            sent_body = json.loads((init_req.data or b"{}").decode("utf-8"))
+            self.assertEqual(sent_body["status"]["privacyStatus"], "private")
+            self.assertEqual(sent_body["paidProductPlacementDetails"], {"hasPaidProductPlacement": True})
+
+        # Load-bearing privacyStatus preservation locks in metadata.py
+        with self.assertRaisesRegex(YouTubeError, "forbidden field"):
+            validate_metadata_plan(
+                {
+                    "schemaVersion": 1,
+                    "allowedVideoIds": ["dQw4w9WgXcQ"],
+                    "updates": [{"videoId": "dQw4w9WgXcQ", "title": "Safe", "privacyStatus": "public"}],
+                }
+            )
+        with self.assertRaisesRegex(YouTubeError, "Forbidden top-level"):
+            validate_metadata_plan(
+                {
+                    "schemaVersion": 1,
+                    "privacyStatus": "public",
+                    "allowedVideoIds": ["dQw4w9WgXcQ"],
+                    "updates": [{"videoId": "dQw4w9WgXcQ", "title": "Safe"}],
+                }
+            )
+
+        private_initial = {
+            "dQw4w9WgXcQ": {
+                "id": "dQw4w9WgXcQ",
+                "etag": "etag_priv",
+                "snippet": {
+                    "channelId": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+                    "title": "Private Draft",
+                    "description": "Draft body",
+                    "categoryId": "28",
+                    "defaultLanguage": "en",
+                },
+                "status": {"privacyStatus": "private"},
+            }
+        }
+
+        class PrivateToPublicFlipClient(FakeYouTubeClient):
+            def update_video_snippet(self, *, video_id: str, snippet: dict, etag: str) -> dict:
+                res = super().update_video_snippet(video_id=video_id, snippet=snippet, etag=etag)
+                self.store[video_id]["status"]["privacyStatus"] = "public"
+                return res
+
+        priv_plan = validate_metadata_plan(
+            {
+                "schemaVersion": 1,
+                "channelId": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+                "allowedVideoIds": ["dQw4w9WgXcQ"],
+                "updates": [{"videoId": "dQw4w9WgXcQ", "title": "Updated Private Draft"}],
+            }
+        )
+        with self.assertRaisesRegex(YouTubeError, "privacyStatus drift"):
+            execute_metadata_plan(
+                PrivateToPublicFlipClient(private_initial),
+                priv_plan,
+                expected_plan_sha256=canonical_plan_sha256(priv_plan),
+                confirm=True,
+                readback_retries=2,
+                readback_backoff_seconds=0.0,
+            )
+
+    def test_v030_batch_get_stats_quota_api_cli_and_coviews_boundary(self) -> None:
+        self.assertEqual(ENDPOINT_COSTS["videos.batchGetStats"], 1)
+        self.assertEqual(GRANULAR_BATCH_STATS_DAILY_CAP, 10_000)
+
+        # Dedicated 10k/day granular bucket does not consume the main 10k pool
+        q_ok = plan_quota_budget(batch_stats_calls=250)
+        self.assertEqual(q_ok["total_estimated_units"], 0)
+        self.assertEqual(q_ok["breakdown"]["batch_stats_dedicated_units"], 250)
+        self.assertEqual(q_ok["safe_daily_capacities"]["max_batch_get_stats_calls_per_day"], 10_000)
+        self.assertTrue(q_ok["fits_in_single_day"])
+
+        q_over = plan_quota_budget(batch_stats_calls=12_000)
+        self.assertFalse(q_over["fits_in_single_day"])
+        self.assertEqual(q_over["estimated_days_required"], 2)
+        self.assertTrue(any("videos.batchGetStats" in w for w in q_over["warnings"]))
+
+        # API client + inventory helper + CLI batch-stats
+        client = YouTubeClient(api_key="test_key")
+        called_urls: list[str] = []
+
+        def fake_request_json(method: str, url: str, **kwargs: Any) -> dict[str, Any]:
+            called_urls.append(f"{method} {url} {kwargs.get('params')}")
+            return {
+                "items": [
+                    {
+                        "id": "dQw4w9WgXcQ",
+                        "statistics": {"viewCount": "1500", "likeCount": "95", "commentCount": "12"},
+                    }
+                ]
+            }
+
+        with patch.object(client, "request_json", side_effect=fake_request_json):
+            stats_res = batch_get_stats(client, ["dQw4w9WgXcQ", "VidMiss0001"])
+        self.assertEqual(stats_res["endpoint"], "videos.batchGetStats")
+        self.assertEqual(stats_res["main_pool_quota_cost"], 0)
+        self.assertEqual(stats_res["estimated_dedicated_units"], 1)
+        self.assertEqual(stats_res["found_count"], 1)
+        self.assertEqual(stats_res["missing_video_ids"], ["VidMiss0001"])
+        self.assertEqual(stats_res["stats"][0]["views"], 1500)
+        self.assertIn("2026-11-16", stats_res["metric_boundary_note"])
+        self.assertIn("/videos/batchGetStats", called_urls[0])
+
+        # CLI batch-stats via mocked YouTubeClient.from_credentials
+        buf = io.StringIO()
+        with (
+            patch("legends_youtube.cli.YouTubeClient.from_credentials", return_value=client),
+            patch.object(client, "request_json", side_effect=fake_request_json),
+            redirect_stdout(buf),
+        ):
+            rc = cli_main(["batch-stats", "--video-ids", "dQw4w9WgXcQ"])
+        self.assertEqual(rc, 0)
+        cli_stats = json.loads(buf.getvalue())
+        self.assertEqual(cli_stats["endpoint"], "videos.batchGetStats")
+        self.assertEqual(cli_stats["stats"][0]["video_id"], "dQw4w9WgXcQ")
+
+        # 2026-11-16 TV co-views metric boundary surfaced in analytics-audit and packaging-audit
+        records = normalize_records(
+            [
+                {
+                    "video_id": "VidLong0001",
+                    "title": "Long Video",
+                    "format": "long",
+                    "length_seconds": 600,
+                    "impressions": 5000,
+                    "views": 300,
+                    "average_view_duration_seconds": 320,
+                }
+            ]
+        )
+        health = channel_health(records)
+        pkg = packaging_audit(records)
+        md = render_scorecard_markdown(records, channel_name="Demo")
+        self.assertTrue(any("2026-11-16" in n and "co-views" in n for n in health["metric_notes"]))
+        self.assertTrue(any("2026-11-16" in n and "co-views" in n for n in pkg["metric_notes"]))
+        self.assertIn("2026-11-16", md)
+        self.assertIn("co-views", md)
+
+    def test_v030_words_jsonl_handoff_to_transcript_package(self) -> None:
+        # Built-in example word ledger from legends-yt-dlp loads cleanly
+        repo_example = Path(__file__).resolve().parents[1] / "examples" / "intelligence-words.jsonl"
+        loaded_ex = load_transcript_segments(repo_example)
+        self.assertEqual(loaded_ex["format"], "words_jsonl")
+        self.assertEqual(loaded_ex["word_count"], 4)
+        self.assertGreaterEqual(len(loaded_ex["segments"]), 2)
+        self.assertAlmostEqual(loaded_ex["duration_seconds"], 2.6)
+
+        # Full multi-sentence *.words.jsonl feeds seamlessly into compile_transcript_package & CLI transcript-package
+        with tempfile.TemporaryDirectory() as tmp:
+            wl = Path(tmp) / "demo.words.jsonl"
+            word_rows = [
+                {"word": "Today", "start": 0.0, "end": 0.4},
+                {"word": "we", "start": 0.42, "end": 0.6},
+                {"word": "build", "start": 0.62, "end": 1.0},
+                {"word": "an", "start": 1.02, "end": 1.2},
+                {"word": "agentic", "start": 1.22, "end": 1.8},
+                {"word": "YouTube", "start": 1.82, "end": 2.4},
+                {"word": "workflow.", "start": 2.42, "end": 3.0},
+                # 2.0s pause -> dead air gap
+                {"word": "First", "start": 5.0, "end": 5.4},
+                {"word": "we", "start": 5.42, "end": 5.6},
+                {"word": "talk", "start": 5.62, "end": 6.0},
+                {"word": "about", "start": 6.02, "end": 6.4},
+                {"word": "lossless", "start": 6.42, "end": 7.0},
+                {"word": "metadata", "start": 7.02, "end": 7.6},
+                {"word": "updates.", "start": 7.62, "end": 25.0},
+                {"word": "Second", "start": 26.5, "end": 27.0},
+                {"word": "how", "start": 27.02, "end": 27.4},
+                {"word": "to", "start": 27.42, "end": 27.7},
+                {"word": "verify", "start": 27.72, "end": 28.2},
+                {"word": "channels", "start": 28.22, "end": 28.9},
+                {"word": "fast.", "start": 28.92, "end": 65.0},
+                {"word": "Finally", "start": 67.0, "end": 67.5},
+                {"word": "we", "start": 67.52, "end": 67.8},
+                {"word": "lock", "start": 67.82, "end": 68.3},
+                {"word": "private", "start": 68.32, "end": 69.0},
+                {"word": "drafts.", "start": 69.02, "end": 120.0},
+            ]
+            wl.write_text("\n".join(json.dumps(r) for r in word_rows) + "\n", encoding="utf-8")
+
+            pkg = compile_transcript_package(wl, video_title="Word Ledger Handoff", min_chapter_seconds=20)
+            self.assertTrue(pkg["chapters"]["valid"])
+            self.assertGreaterEqual(pkg["chapters"]["chapter_count"], 3)
+            self.assertGreaterEqual(pkg["pacing_audit"]["dead_air_gap_count"], 2)
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli_main(["transcript-package", "--transcript", str(wl), "--title", "Word Ledger Handoff", "--min-chapter-seconds", "20"])
+            self.assertEqual(rc, 0)
+            cli_pkg = json.loads(buf.getvalue())
+            self.assertTrue(cli_pkg["chapters"]["valid"])
+
+    def test_v030_routes_json_covers_both_clis_and_matches_version(self) -> None:
+        from legends_youtube import __version__ as yt_version
+        from legends_youtube.cli import build_parser as yt_build_parser
+        from legends_ytdlp import __version__ as ytdlp_version
+        from legends_ytdlp.cli import build_parser as ytdlp_build_parser
+
+        self.assertEqual(yt_version, "0.3.0")
+        self.assertEqual(ytdlp_version, "0.3.0")
+
+        routes_path = Path(__file__).resolve().parents[1] / "routes.json"
+        self.assertTrue(routes_path.is_file(), "routes.json must exist at repo root")
+        payload = json.loads(routes_path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["module"], "legends-youtube")
+        self.assertEqual(payload["version"], yt_version)
+        self.assertEqual(payload["quota_model"]["granular_daily_caps"]["videos.batchGetStats"], 10000)
+
+        yt_parser = yt_build_parser()
+        yt_sub_cmds = set(next(a.choices for a in yt_parser._actions if hasattr(a, "choices") and isinstance(a.choices, dict)).keys())
+        ytdlp_parser = ytdlp_build_parser()
+        ytdlp_sub_cmds = set(next(a.choices for a in ytdlp_parser._actions if hasattr(a, "choices") and isinstance(a.choices, dict)).keys())
+
+        routed_yt = {r["command"] for r in payload["routes"] if r["cli"] == "legends-youtube"}
+        routed_ytdlp = {r["command"] for r in payload["routes"] if r["cli"] == "legends-yt-dlp"}
+        self.assertTrue(yt_sub_cmds.issubset(routed_yt), f"Missing legends-youtube routes: {yt_sub_cmds - routed_yt}")
+        self.assertTrue(ytdlp_sub_cmds.issubset(routed_ytdlp), f"Missing legends-yt-dlp routes: {ytdlp_sub_cmds - routed_ytdlp}")
+        for route in payload["routes"]:
+            self.assertIn("quota_units", route)
+            self.assertIn("quota_bucket", route)
+            self.assertIn("paid_api", route)
 
 
 if __name__ == "__main__":

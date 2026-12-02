@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
+import importlib.util
 import json
 import os
 import re
@@ -21,6 +23,8 @@ from .process import CommandResult, run_command
 YTDLP_STABLE_EXE_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
 YTDLP_STABLE_SHA256_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS"
 YTDLP_STALE_AFTER_DAYS = 90
+MIN_SAFE_YTDLP_VERSION = (2026, 10, 26)
+MIN_SAFE_YTDLP_DATE = date(*MIN_SAFE_YTDLP_VERSION)
 YTDLP_LATEST_API_URL = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
 
 YTDLP_MAX_API_BYTES = 1 * 1024 * 1024
@@ -229,6 +233,24 @@ def compare_ytdlp_versions(local: str | None, upstream: str) -> str:
     return "behind" if local_date < upstream_date else "ahead"
 
 
+def ytdlp_security_floor_detail(path: Path, version: str | None) -> str | None:
+    """Reject yt-dlp builds older than MIN_SAFE_YTDLP_VERSION (certifi/brotli security floor)."""
+    release_date = parse_ytdlp_release_date(version)
+    if release_date is None or release_date >= MIN_SAFE_YTDLP_DATE:
+        return None
+    min_str = (
+        f"{MIN_SAFE_YTDLP_VERSION[0]:04d}."
+        f"{MIN_SAFE_YTDLP_VERSION[1]:02d}."
+        f"{MIN_SAFE_YTDLP_VERSION[2]:02d}"
+    )
+    version_detail = f" ({version})" if version else ""
+    return (
+        f"{path}{version_detail} is below minimum safe yt-dlp version {min_str} "
+        "(mitigates certifi GHSA-6q48-6c7w-9gw2 and brotli GHSA-9v8h-qqgm-4m35); "
+        "refresh with: legends-yt-dlp yt-dlp update"
+    )
+
+
 def ytdlp_stale_detail(path: Path, version: str | None, *, today: date | None = None) -> str | None:
     age_days = ytdlp_age_days(version, today=today)
     if age_days is None or age_days <= YTDLP_STALE_AFTER_DAYS:
@@ -281,17 +303,36 @@ def find_ytdlp() -> ToolInfo:
     if not candidates:
         return ToolInfo("yt-dlp", None, None, False, "yt-dlp not found")
 
-    first_stale: ToolInfo | None = None
+    first_issue: ToolInfo | None = None
     for path in candidates:
         version = version_for(path, "--version")
-        stale_detail = ytdlp_stale_detail(path, version)
-        if not stale_detail:
+        issue_detail = ytdlp_security_floor_detail(path, version) or ytdlp_stale_detail(path, version)
+        if not issue_detail:
             return ToolInfo("yt-dlp", path, version, True, "yt-dlp found")
-        if first_stale is None:
-            first_stale = ToolInfo("yt-dlp", path, version, False, stale_detail)
+        if first_issue is None:
+            first_issue = ToolInfo("yt-dlp", path, version, False, issue_detail)
 
-    assert first_stale is not None
-    return first_stale
+    assert first_issue is not None
+    return first_issue
+
+
+def find_ytdlp_ejs() -> ToolInfo:
+    """Check whether yt-dlp-ejs (yt_dlp_ejs) is installed in the active Python environment."""
+    spec = importlib.util.find_spec("yt_dlp_ejs")
+    if spec is None:
+        return ToolInfo(
+            "yt-dlp-ejs",
+            None,
+            None,
+            False,
+            "yt_dlp_ejs not installed (advisory for pip installs; install yt-dlp[default]>=2026.10.26 or use standalone binary)",
+        )
+    try:
+        pkg_version = importlib.metadata.version("yt-dlp-ejs")
+    except importlib.metadata.PackageNotFoundError:
+        pkg_version = None
+    origin = Path(spec.origin) if spec.origin else Path("yt_dlp_ejs")
+    return ToolInfo("yt-dlp-ejs", origin, pkg_version, True, "yt_dlp_ejs installed")
 
 
 def find_ffmpeg() -> ToolInfo:

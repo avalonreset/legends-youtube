@@ -2,16 +2,16 @@
   "schema": "legends.knowledge-pack/v1",
   "id": "youtube",
   "module": "legends-youtube",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "entrypoint": "index.md",
   "files": [
     {
       "path": "analytics-and-packaging-ab.md",
-      "sha256": "0fb1c118c610e70c2c851d16405772c871cfbf4fa70b87f4b20c1cdac861460e"
+      "sha256": "04e3010cd78920153f01bc9b378688977df50b3a395ee0a6431a274f0185a62c"
     },
     {
       "path": "authentication-and-quotas.md",
-      "sha256": "c6465667cf237ebd9d5999f7b6a7cbd2472273992406cddfda2fe3218ee230c6"
+      "sha256": "de5d244801135c8724653439869f325742d81217894e8be7159fbb52953dcd12"
     },
     {
       "path": "chapters-captions-and-quizzes.md",
@@ -19,7 +19,7 @@
     },
     {
       "path": "draft-uploads-and-thumbnails.md",
-      "sha256": "40dbf8c27416508e35d438c284fdf6e57ffbbea8f4f368c1411517ee9124b1a9"
+      "sha256": "07914f07ff46c03497f7571e03dbdb23e94c332441d4c28f7c50d32384bb32c0"
     },
     {
       "path": "index.md",
@@ -47,7 +47,7 @@
     },
     {
       "path": "sources.md",
-      "sha256": "85cff321c4b8e4392ac0d9e65f78e268c5477920874b104be9235d95178a3315"
+      "sha256": "6f77292a61b2e217fdd60f44efa33cd1de182301e372686e6119deac84135df1"
     },
     {
       "path": "templates/channel-operation-receipt.md",
@@ -55,7 +55,7 @@
     },
     {
       "path": "templates/draft-upload-receipt.md",
-      "sha256": "c7156cd8936154b70c197ed9d6e180f5a34f5960c6f47d7cdb854173b3351bc1"
+      "sha256": "53674b688e02a570d5df19e7f4b84f0b88232798067a74f8d517344d9d3fccf5"
     },
     {
       "path": "templates/packaging-audit-receipt.md",
@@ -67,7 +67,7 @@
     },
     {
       "path": "title-thumbnail-and-description-sops.md",
-      "sha256": "6a44cefd4575317a52170789aab661fbfc5f93510dba2a4643aa50ab7dbc903c"
+      "sha256": "0e1d4483d20ccec912641e8f37ffcbb4b9cf7317aff3f19e3add4534d946022f"
     },
     {
       "path": "troubleshooting.md",

@@ -29,8 +29,8 @@ Operational rules for packaging long-form YouTube videos and Shorts so titles, t
    * Let the **Thumbnail** sell the emotional reason to click or the curiosity/proof gap (e.g., Title: `I Built a System to Find My Next YouTube Video` -> Thumbnail: `STOP GUESSING`).
 3. **Mobile Legibility First:** Avoid tiny UI chrome unless cropped and magnified so it reads clearly on a mobile feed.
 4. **Hard Technical Pre-Flight (`thumbnail-check`):**
-   * Format: PNG or JPEG (`16:9`, ideally `1280x720` or `1920x1080`).
-   * File size: Strictly `<= 2,097,152` bytes (`2 MB`) for `thumbnails.set` API acceptance.
+   * Format: PNG or JPEG (`16:9` at `>= 1280x720`, `9:16` Shorts at `>= 720x1280`, or `1:1` square).
+   * File size: Strictly `<= 52,428,800` bytes (`50 MB`) for `thumbnails.set` API acceptance.
 
 ---
 

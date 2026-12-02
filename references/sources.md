@@ -29,3 +29,9 @@ Every technical rule, API quota calculation, and packaging benchmark in `legends
    - https://support.google.com/youtube/answer/6175006 (retrieved 2026-06-23)
 10. **Video Chapters (00:00 Start, >= 3 Chapters, >= 10s Step):**
     - https://support.google.com/youtube/answer/9884579 (retrieved 2026-06-23)
+11. **YouTube Data API v3 Revision History (2026-06-03 `videos.batchGetStats`, 2026-09-14 50 MB `thumbnails.set`, 2026-11-02 `videos.insert` Privacy Change, 2026-11-03 Shorts Custom Thumbnails, 2026-11-16 `paidProductPlacementDetails` and TV Co-Views Metric Boundary):**
+    - https://developers.google.com/youtube/v3/revision_history (retrieved 2026-12-02)
+12. **YouTube Analytics API v2 Revision History (2026-11-16 TV Co-Views Metric Boundary):**
+    - https://developers.google.com/youtube/analytics/revision_history (retrieved 2026-12-02)
+13. **`yt-dlp` Minimum Security Floor (`>= 2026.10.26`) and `yt-dlp-ejs` Solver:**
+    - https://github.com/yt-dlp/yt-dlp/releases (retrieved 2026-12-02; mitigates `GHSA-6q48-6c7w-9gw2` and `GHSA-9v8h-qqgm-4m35`)

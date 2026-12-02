@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import math
 import re
 import urllib.parse
@@ -115,10 +116,113 @@ def _finite_float(val: Any, label: str = "value", *, default: float = 0.0) -> fl
     return f
 
 
+def _load_words_jsonl_segments(p: Path) -> dict[str, Any]:
+    """Load line-delimited word ledgers (*.words.jsonl / *.jsonl) into phrase-grouped transcript segments."""
+    _, raw_text = safe_read_text_file(p, max_bytes=15 * 1024 * 1024, label="transcript JSONL")
+    rows: list[dict[str, Any]] = []
+    for line_no, raw_line in enumerate(raw_text.splitlines(), 1):
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        try:
+            obj = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise YouTubeError(f"Invalid JSON on line {line_no} of {p.name}: {exc}") from None
+        if not isinstance(obj, dict):
+            raise YouTubeError(f"Line {line_no} of {p.name} must be a JSON object.")
+        rows.append(obj)
+    if not rows:
+        raise YouTubeError(f"Transcript JSONL contains zero rows: {p.name}")
+
+    # Support segment-level JSONL directly when rows carry 'text' without word/token fields
+    is_segment_jsonl = all("text" in r and "word" not in r and "token" not in r for r in rows)
+    if is_segment_jsonl:
+        segments: list[dict[str, Any]] = []
+        for idx, item in enumerate(rows):
+            start = _finite_float(
+                item.get("start") if "start" in item else item.get("start_seconds"),
+                f"row[{idx}].start",
+                default=0.0,
+            )
+            end = _finite_float(
+                item.get("end") if "end" in item else item.get("end_seconds"),
+                f"row[{idx}].end",
+                default=start,
+            )
+            text = str(item.get("text") or "").strip()
+            if text:
+                segments.append({"index": len(segments), "start": round(start, 2), "end": round(end, 2), "text": text})
+        if not segments:
+            raise YouTubeError(f"Could not parse timestamped segments from {p.name}.")
+        return {
+            "format": "jsonl",
+            "duration_seconds": round(segments[-1]["end"], 2),
+            "segments": segments,
+        }
+
+    # Word-ledger JSONL emitted by legends-yt-dlp (*.words.jsonl): group consecutive words into natural phrase segments
+    word_entries: list[tuple[float, float, str]] = []
+    for idx, item in enumerate(rows):
+        word = str(item.get("word") if item.get("word") is not None else (item.get("token") if item.get("token") is not None else item.get("text") or "")).strip()
+        if not word:
+            continue
+        start_val = item.get("start") if "start" in item else item.get("start_seconds")
+        end_val = item.get("end") if "end" in item else item.get("end_seconds")
+        start = _finite_float(start_val, f"word[{idx}].start", default=0.0)
+        end = _finite_float(end_val, f"word[{idx}].end", default=start)
+        if end < start:
+            end = start
+        word_entries.append((start, end, word))
+
+    if not word_entries:
+        raise YouTubeError(f"Could not parse word entries from {p.name}.")
+
+    segments = []
+    cur_words: list[str] = []
+    cur_start: float | None = None
+    cur_end: float | None = None
+
+    def _flush() -> None:
+        nonlocal cur_words, cur_start, cur_end
+        if cur_words and cur_start is not None and cur_end is not None:
+            segments.append(
+                {
+                    "index": len(segments),
+                    "start": round(cur_start, 2),
+                    "end": round(cur_end, 2),
+                    "text": " ".join(cur_words),
+                }
+            )
+        cur_words = []
+        cur_start = None
+        cur_end = None
+
+    for start, end, word in word_entries:
+        if cur_words and cur_start is not None and cur_end is not None:
+            gap = start - cur_end
+            span = end - cur_start
+            if gap >= 0.75 or cur_words[-1].endswith((".", "?", "!")) or len(cur_words) >= 18 or span >= 8.0:
+                _flush()
+        if cur_start is None:
+            cur_start = start
+        cur_words.append(word)
+        cur_end = max(cur_end, end) if cur_end is not None else end
+    _flush()
+
+    return {
+        "format": "words_jsonl",
+        "duration_seconds": round(segments[-1]["end"], 2),
+        "word_count": len(word_entries),
+        "segments": segments,
+    }
+
+
 def load_transcript_segments(path: str | Path) -> dict[str, Any]:
-    """Load timestamped transcript segments from JSON (.json), SubRip (.srt), WebVTT (.vtt), or bracketed (.txt)."""
+    """Load timestamped transcript segments from JSON (.json), word ledgers (.words.jsonl/.jsonl), SubRip (.srt), WebVTT (.vtt), or bracketed (.txt)."""
     p = Path(path)
     ext = p.suffix.lower()
+    if ext == ".jsonl":
+        return _load_words_jsonl_segments(p)
     if ext == ".json":
         _, data, _ = safe_read_json_file(p, max_bytes=15 * 1024 * 1024, label="transcript JSON")
         raw_segs = data.get("segments") if isinstance(data, dict) else data

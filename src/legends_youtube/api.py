@@ -731,6 +731,22 @@ class YouTubeClient:
                     results.append(item)
         return results
 
+    def batch_get_video_stats(self, video_ids: list[str]) -> list[dict[str, Any]]:
+        """Read-only stats sweep via videos.batchGetStats (1 unit per 50 IDs in dedicated 10k/day granular bucket)."""
+        cleaned = [validate_video_id(v) for v in video_ids]
+        results: list[dict[str, Any]] = []
+        for start in range(0, len(cleaned), 50):
+            chunk = cleaned[start : start + 50]
+            resp = self.request_json(
+                "GET",
+                f"{self.data_base_url}/videos/batchGetStats",
+                params={"id": ",".join(chunk)},
+            )
+            for item in resp.get("items") or []:
+                if isinstance(item, dict):
+                    results.append(item)
+        return results
+
     def update_video_snippet(
         self,
         *,

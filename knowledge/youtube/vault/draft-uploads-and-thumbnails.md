@@ -7,8 +7,8 @@
 Before calling `thumbnails.set` (`50` quota units) or freezing a draft package, `legends-youtube thumbnail-check` inspects the image header using pure Python stdlib:
 
 - Verifies valid PNG (`\x89PNG\r\n\x1a\n` + `IHDR`) or JPEG (`\xff\xd8` + `SOF`) structure.
-- Enforces YouTube Data API v3's hard **2 MB (`2,097,152` bytes)** custom thumbnail ceiling.
-- Checks resolution (`>= 1280x720` recommended) and aspect ratio (`16:9` widescreen or `1:1` square house card).
+- Enforces YouTube Data API v3's hard **50 MB (`52,428,800` bytes)** custom thumbnail ceiling (raised from 2 MB on `2026-09-14`).
+- Checks resolution (`>= 1280x720` for `16:9` widescreen / `1:1` square, or `>= 720x1280` for `9:16` Shorts vertical) and aspect ratio (`16:9`, `9:16`, or `1:1`).
 
 ```bash
 legends-youtube thumbnail-check --image thumbnail.png --json
@@ -31,4 +31,4 @@ legends-youtube draft-freeze \
 ## 3. Uploading the Private Draft (`draft-upload`)
 
 - Running `draft-upload --plan frozen-draft.json` without `--apply` re-verifies all four SHA-256 file hashes offline and prints the exact `videos.insert` request body.
-- Running with `--apply` requires `--confirm-phrase "UPLOAD_PRIVATE_DRAFT <channel_id>"`, verifies via `channels.list(mine=true)` that the OAuth token belongs to the exact target `channelId`, and streams the video in 8 MB resumable chunks (`POST https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status`) strictly as `privacyStatus="private"`.
+- Running with `--apply` requires `--confirm-phrase "UPLOAD_PRIVATE_DRAFT <channel_id>"`, verifies via `channels.list(mine=true)` that the OAuth token belongs to the exact target `channelId`, and streams the video in 8 MB resumable chunks (`POST https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status,paidProductPlacementDetails`) strictly as `privacyStatus="private"` with explicit `paidProductPlacementDetails` (`{"hasPaidProductPlacement": false}` default, opt-in via `--paid-product-placement`).

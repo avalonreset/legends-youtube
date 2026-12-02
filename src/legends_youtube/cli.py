@@ -12,6 +12,7 @@ from typing import Any
 
 from . import __version__
 from .analytics import (
+    CO_VIEWS_METRIC_BOUNDARY_NOTE,
     channel_health,
     normalize_records,
     packaging_audit,
@@ -43,6 +44,7 @@ from .intelligence import (
     scout_channel_outliers,
 )
 from .inventory import (
+    batch_get_stats,
     fetch_channel_inventory,
     inspect_videos,
     normalize_api_video_item,
@@ -188,6 +190,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_quota.add_argument("--caption-updates", type=int, default=0, help="Number of captions.update calls.")
     p_quota.add_argument("--draft-uploads", type=int, default=0, help="Number of videos.insert draft uploads.")
     p_quota.add_argument("--search-queries", type=int, default=0, help="Number of search.list calls.")
+    p_quota.add_argument(
+        "--batch-stats-calls",
+        type=int,
+        default=0,
+        help="Number of videos.batchGetStats calls (1 unit/call from dedicated 10k/day granular bucket).",
+    )
     p_quota.add_argument("--daily-limit", type=int, default=10000, help="Daily project quota pool (default 10000).")
     p_quota.add_argument("--safety-reserve", type=int, default=500, help="Units reserved as safety buffer (default 500).")
     p_quota.add_argument("--json", action=argparse.BooleanOptionalAction, default=True)
@@ -217,6 +225,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_vid.add_argument("--json", action=argparse.BooleanOptionalAction, default=True)
     p_vid.add_argument("--output", default="")
     p_vid.add_argument("--overwrite", action="store_true")
+
+    # 5b. batch-stats
+    p_bstats = sub.add_parser(
+        "batch-stats",
+        help="Read-only video statistics sweep via videos.batchGetStats (1 unit per 50 IDs from dedicated 10k/day granular bucket, off main quota pool).",
+    )
+    p_bstats.add_argument("--video-ids", default="", help="Comma-separated 11-character YouTube video IDs.")
+    p_bstats.add_argument("--inventory", default="", help="Optional channel inventory JSON file to read video IDs from.")
+    p_bstats.add_argument("--dotenv", default="")
+    p_bstats.add_argument("--token-file", default="")
+    p_bstats.add_argument("--json", action=argparse.BooleanOptionalAction, default=True)
+    p_bstats.add_argument("--output", default="")
+    p_bstats.add_argument("--overwrite", action="store_true")
 
     # 6. metadata-plan
     p_mplan = sub.add_parser(
@@ -332,7 +353,7 @@ def build_parser() -> argparse.ArgumentParser:
     # 14. thumbnail-check
     p_thumb = sub.add_parser(
         "thumbnail-check",
-        help="Validate a PNG or JPEG thumbnail against YouTube's 2 MB limit, dimensions, and aspect ratio.",
+        help="Validate a PNG or JPEG thumbnail against YouTube's 50 MB limit, dimensions, and aspect ratio (16:9, 9:16 Shorts, or 1:1).",
     )
     p_thumb.add_argument("--image", required=True, help="Path to PNG or JPEG thumbnail file.")
     p_thumb.add_argument("--json", action=argparse.BooleanOptionalAction, default=True)
@@ -347,7 +368,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_dfreeze.add_argument("--video", required=True, help="Path to video file (.mp4/.mov).")
     p_dfreeze.add_argument("--title-file", required=True, help="Path to UTF-8 title text file (1..100 chars).")
     p_dfreeze.add_argument("--description-file", required=True, help="Path to UTF-8 description text file (<=5000 chars).")
-    p_dfreeze.add_argument("--thumbnail", required=True, help="Path to PNG/JPEG thumbnail (<=2 MB).")
+    p_dfreeze.add_argument("--thumbnail", required=True, help="Path to PNG/JPEG thumbnail (<=50 MB).")
     p_dfreeze.add_argument("--channel-id", required=True, help="Exact target UC... channel ID.")
     p_dfreeze.add_argument("--playlist-title", default="", help="Optional target playlist title.")
     p_dfreeze.add_argument("--category-id", default="27", help="YouTube category ID (default 27 Education).")
@@ -357,6 +378,12 @@ def build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=False,
         help="Whether YouTube should push upload notifications to subscribers (default False).",
+    )
+    p_dfreeze.add_argument(
+        "--paid-product-placement",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Declare paid product placement in paidProductPlacementDetails (default False; always sent explicitly per 2026-11-16 API policy).",
     )
     p_dfreeze.add_argument("--json", action=argparse.BooleanOptionalAction, default=True)
     p_dfreeze.add_argument("--output", default="")
@@ -491,9 +518,9 @@ def build_parser() -> argparse.ArgumentParser:
     # 26. transcript-package
     p_tpkg = sub.add_parser(
         "transcript-package",
-        help="Compile a transcript (.json/.srt/.vtt/.txt) into validated YouTube chapters, Shorts gem-cut candidates, dead-air cut list, and a Release Workbench.",
+        help="Compile a transcript (.json/.words.jsonl/.jsonl/.srt/.vtt/.txt) into validated YouTube chapters, Shorts gem-cut candidates, dead-air cut list, and a Release Workbench.",
     )
-    p_tpkg.add_argument("--transcript", required=True, help="Path to .json, .srt, .vtt, or bracketed .txt transcript file.")
+    p_tpkg.add_argument("--transcript", required=True, help="Path to .json, .words.jsonl/.jsonl, .srt, .vtt, or bracketed .txt transcript file.")
     p_tpkg.add_argument("--title", default="Untitled Video", help="Video title for the Release Workbench.")
     p_tpkg.add_argument("--target-chapters", type=int, default=6, help="Target number of chapters to generate (default 6).")
     p_tpkg.add_argument("--min-chapter-seconds", type=int, default=45, help="Minimum spacing between chapters in seconds (default 45).")
@@ -524,7 +551,7 @@ def build_parser() -> argparse.ArgumentParser:
         "retention-xray",
         help="Correlate a video's retention curve (elapsedVideoTimeRatio / audienceWatchRatio) with exact spoken lines in its transcript.",
     )
-    p_rx.add_argument("--transcript", required=True, help="Path to .json, .srt, .vtt, or bracketed .txt transcript file.")
+    p_rx.add_argument("--transcript", required=True, help="Path to .json, .words.jsonl/.jsonl, .srt, .vtt, or bracketed .txt transcript file.")
     p_rx.add_argument("--retention-file", required=True, help="Path to retention curve JSON file.")
     p_rx.add_argument("--cliff-threshold", type=_finite_float_arg, default=-0.025, help="Drop threshold per bucket to flag as a cliff (default -0.025 / -2.5 pts).")
     p_rx.add_argument("--json", action=argparse.BooleanOptionalAction, default=True)
@@ -711,6 +738,7 @@ def main(argv: list[str] | None = None) -> int:
                 caption_updates=args.caption_updates,
                 draft_uploads=args.draft_uploads,
                 search_queries=args.search_queries,
+                batch_stats_calls=args.batch_stats_calls,
                 daily_limit=args.daily_limit,
                 safety_reserve=args.safety_reserve,
             )
@@ -748,6 +776,21 @@ def main(argv: list[str] | None = None) -> int:
             client = YouTubeClient.from_credentials(creds)
             ids = [part.strip() for part in args.video_ids.split(",") if part.strip()]
             res = inspect_videos(client, ids)
+            return _emit(res, as_json=args.json, output_path=args.output, overwrite=args.overwrite)
+
+        if cmd == "batch-stats":
+            ids = [part.strip() for part in args.video_ids.split(",") if part.strip()]
+            if args.inventory:
+                inv_videos = _load_videos_from_inventory_json(args.inventory)
+                for rec in inv_videos:
+                    vid = str(rec.get("video_id") or "").strip()
+                    if vid and vid not in ids:
+                        ids.append(vid)
+            if not ids:
+                raise YouTubeError("Provide --video-ids <id1,id2,...> or --inventory <file.json> for batch-stats.")
+            creds = resolve_credentials(dotenv_path=args.dotenv or None, token_file=args.token_file or None)
+            client = YouTubeClient.from_credentials(creds)
+            res = batch_get_stats(client, ids)
             return _emit(res, as_json=args.json, output_path=args.output, overwrite=args.overwrite)
 
         if cmd == "metadata-plan":
@@ -855,6 +898,7 @@ def main(argv: list[str] | None = None) -> int:
                         "start_date": start_date,
                         "end_date": end_date,
                         "row_count": len(parsed_rows),
+                        "metric_notes": [CO_VIEWS_METRIC_BOUNDARY_NOTE],
                         "rows": parsed_rows,
                     },
                     as_json=args.json,
@@ -872,6 +916,7 @@ def main(argv: list[str] | None = None) -> int:
             pkg = packaging_audit(records)
             out_payload: dict[str, Any] = {
                 "channel_name": args.channel_name,
+                "metric_notes": [CO_VIEWS_METRIC_BOUNDARY_NOTE],
                 "channel_health": health,
                 "packaging_audit": pkg,
             }
@@ -925,6 +970,7 @@ def main(argv: list[str] | None = None) -> int:
                 category_id=args.category_id,
                 language=args.language,
                 notify_subscribers=args.notify_subscribers,
+                paid_product_placement=args.paid_product_placement,
             )
             return _emit(frozen, as_json=args.json, output_path=args.output, overwrite=args.overwrite)
 

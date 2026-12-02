@@ -51,7 +51,7 @@ Your agent generates a SHA-256 preview plan with `links-migrate` and `metadata-p
 
 **"Audit our CTR scorecard and freeze a private draft upload."**
 
-Your agent benchmarks click-through rate and retention against YouTube Help thresholds to rank candidates for Title and Thumbnail Test & Compare A/B runs, validates your chapter timestamps, Studio Video Quizzes, and custom thumbnail (`<= 2 MB`), and uploads the video strictly locked to `privacyStatus="private"`.
+Your agent benchmarks click-through rate and retention against YouTube Help thresholds to rank candidates for Title and Thumbnail Test & Compare A/B runs, validates your chapter timestamps, Studio Video Quizzes, and custom thumbnail (`<= 50 MB`, 16:9, 9:16 Shorts, or 1:1), and uploads the video strictly locked to `privacyStatus="private"` with explicit `paidProductPlacementDetails`.
 
 ---
 
@@ -83,12 +83,12 @@ When an agent runs `yt-dlp` without guardrails, it often passes `--cookies-from-
 
 ## Pre-recording Idea Radar, Studio linters, and private draft locks
 
-Publishing a video involves more than an MP4 file. YouTube Studio rejects malformed chapter progressions, truncates quiz options over 80 characters, refuses custom thumbnails over 2 MB, and requires deliberate Shorts-to-long-form funnel linking.
+Publishing a video involves more than an MP4 file. YouTube Studio rejects malformed chapter progressions, truncates quiz options over 80 characters, refuses custom thumbnails over 50 MB, and requires deliberate Shorts-to-long-form funnel linking.
 
 `legends-youtube` validates all of those offline before you touch the network:
 
 - **Pre-recording Idea Radar (`score-idea`) and Retention X-Ray (`retention-xray`).** Scores candidate ideas across timing (Day 4 to 30 Prime vs Day 31 to 180 Evergreen), search surface, proof advantage, and channel fit, compiles transcripts into chapters and Shorts gem-cuts (`transcript-package`), and aligns retention cliffs with exact spoken sentences.
-- **Offline Studio linters (`chapters-lint`, `quiz-lint`, `thumbnail-check`, `related-guard`, `house-style-lint`).** Verifies `00:00` chapter starts, minimum 3 chapters, and `>= 10s` steps; validates Studio Video Quizzes (`ytve-posts-modal`, `<= 80` char options, `MM:SS:FF` timestamps); checks PNG/JPEG thumbnails (`<= 2 MB`); and guards Shorts `Related video` batch checklists.
+- **Offline Studio linters (`chapters-lint`, `quiz-lint`, `thumbnail-check`, `related-guard`, `house-style-lint`).** Verifies `00:00` chapter starts, minimum 3 chapters, and `>= 10s` steps; validates Studio Video Quizzes (`ytve-posts-modal`, `<= 80` char options, `MM:SS:FF` timestamps); checks PNG/JPEG thumbnails (`<= 50 MB`, 16:9, 9:16 Shorts, or 1:1); and guards Shorts `Related video` batch checklists.
 - **Private-only draft uploads (`draft-freeze` -> `draft-upload`).** Freezes your video, title, description, and thumbnail into a SHA-256 manifest and executes resumable uploads hard-locked to `privacyStatus="private"` and `notifySubscribers=false` behind an explicit confirmation phrase.
 
 ---
@@ -105,11 +105,11 @@ Everything you need to run `legends-youtube` and `legends-yt-dlp` through your c
 | Surface | Subcommands | What It Does |
 | :--- | :--- | :--- |
 | **Readiness & Vault Resources** | `legends-youtube doctor`, `auth-status`, `knowledge-pack`, `paths`, `resources` | Verifies offline runtime health, OAuth/API-key scope readiness (`youtube.force-ssl`, `youtube.upload`), optional `--expected-channel-id` ownership, and the attachable YouTube Operations Vault. |
-| **Quota & Channel Inventory** | `quota-plan`, `channel-inventory`, `video-inspect`, `public-readback` | Models daily quota waves, inventories uploads at 2 units per 50 videos, inspects batched video resources, and verifies public videos for 0 quota units. |
+| **Quota & Channel Inventory** | `quota-plan`, `channel-inventory`, `video-inspect`, `batch-stats`, `public-readback` | Models daily quota waves, inventories uploads at 2 units per 50 videos, sweeps video stats off the main pool via `videos.batchGetStats`, inspects batched video resources, and verifies public videos for 0 quota units. |
 | **Idea Radar & Retention X-Ray** | `score-idea`, `channel-outliers`, `transcript-package`, `retention-xray` | Computes the Perfect Video Score, Goldilocks timing rule, and Fit Filter, scouts 0-quota RSS outliers, packages transcripts into chapters and Shorts gem-cuts, and maps retention cliffs to exact spoken lines. |
 | **Lossless ETag Metadata & Links** | `metadata-plan`, `metadata-apply`, `links-audit`, `links-migrate` | Enforces SHA-256 plan hashes, `expectedCurrent` drift checks, full `snippet` field preservation merge, pre-write rollback snapshots, `If-Match` ETag concurrency, post-write readback verification, and HTTPS link-rot/CTA migrations. |
 | **Analytics & Packaging A/B Queue** | `analytics-audit`, `packaging-audit` | Benchmarks Studio exports or live YouTube Analytics API v2 reports against official YouTube Help thresholds (`2%-10%` CTR band, `50%` APV, `8:00` mid-roll eligibility) and ranks high-impression below-median-CTR videos for Test & Compare A/B runs. |
-| **Studio QA, Shorts & Private Drafts** | `chapters-lint`, `quiz-lint`, `thumbnail-check`, `related-guard`, `house-style-lint`, `comments-triage`, `playlists-audit`, `funnel-audit`, `draft-freeze`, `draft-upload` | Validates chapters (`00:00` start, `>= 3` items, `>= 10s` step), Studio Video Quizzes (`<= 10` quizzes, `<= 80` char options, `MM:SS:FF`), PNG/JPEG thumbnails (`<= 2 MB`), Shorts-to-Longform Related Video confirmation phrases, lowercase title rules, and SHA-256 frozen `privacyStatus="private"` resumable uploads. |
+| **Studio QA, Shorts & Private Drafts** | `chapters-lint`, `quiz-lint`, `thumbnail-check`, `related-guard`, `house-style-lint`, `comments-triage`, `playlists-audit`, `funnel-audit`, `draft-freeze`, `draft-upload` | Validates chapters (`00:00` start, `>= 3` items, `>= 10s` step), Studio Video Quizzes (`<= 10` quizzes, `<= 80` char options, `MM:SS:FF`), PNG/JPEG thumbnails (`<= 50 MB`, 16:9, 9:16 Shorts, or 1:1), Shorts-to-Longform Related Video confirmation phrases, lowercase title rules, and SHA-256 frozen `privacyStatus="private"` resumable uploads with explicit `paidProductPlacementDetails`. |
 | **`yt-dlp` Probing & Guarded Capture** | `legends-yt-dlp doctor`, `onboard`, `yt-dlp install\|update\|version\|check`, `inventory`, `plan`, `smoke plan`, `catalog`, `ledger`, `preflight`, `run`, `verify` (or `legends-youtube yt-dlp\|archive\|pull ...`) | JSON readiness checks, SHA-256-verified upstream `yt-dlp` binary management, read-only channel/playlist item probing (`items.jsonl`), anonymous SHA-256 `yt-dlp.conf` preflight, paced capture (`--bulk` above 50 URLs, optional `--with-vpn` Mullvad Lockdown lifecycle), and ledger-scoped `ffprobe -i` stream verification. |
 | **GPU Word Ledgers, Clips & Vault** | `legends-yt-dlp intelligence init\|doctor\|status\|transcribe\|import-crispasr\|import-words\|align nfa\|search\|clips plan\|clips render\|vault build` (or `legends-youtube transcribe\|clips ...`) | Local audio demuxing, CrispASR Parakeet GPU transcription, NeMo Forced Aligner word CTM refinement, exact contiguous phrase search, reviewable FFmpeg clip plans and rendering, and Markdown vault export. |
 

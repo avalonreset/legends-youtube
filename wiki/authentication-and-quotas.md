@@ -29,10 +29,11 @@ Every Google Cloud project starts with **10,000 units per day** (resets at midni
 | `channels.list` | `1` | Used to resolve `relatedPlaylists.uploads` (`UU...`) |
 | `playlistItems.list` | `1` | Fetches up to 50 uploaded video IDs per page |
 | `videos.list` | `1` | Batch-fetches up to 50 video IDs per call (`id=v1,v2,...`) |
+| `videos.batchGetStats` | `1` (10,000/day dedicated bucket) | Read-only stats sweep off the main 10,000-unit daily pool (`batch-stats`) |
 | `commentThreads.list` | `1` | Fetches up to 100 top-level comments per page |
 | `search.list` | `1` (100/day cap) | Capped at 100 calls/day; never use for channel inventory |
 | `videos.update` | `50` | Guarded metadata update (`51` units including post-write readback) |
-| `thumbnails.set` | `50` | Custom PNG/JPEG thumbnail upload (`<= 2 MB`) |
+| `thumbnails.set` | `50` | Custom PNG/JPEG thumbnail upload (`<= 50 MB`, raised 2026-09-14) |
 | `videos.insert` | `100` (100/day cap) | Reduced from 1,600 units in 2025-12; capped at 100 uploads/day |
 | `captions.insert` | `400` | New caption track upload |
 | `captions.update` | `450` | Existing caption track update |
