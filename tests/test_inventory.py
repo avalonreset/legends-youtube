@@ -121,6 +121,36 @@ class InventoryTests(unittest.TestCase):
 
         self.assertEqual(captured[0][-2:], ("--", "https://www.youtube.com/@legends/videos"))
 
+    def test_bug02_heatmap_16_digit_json_float_not_corrupted_by_redaction(self) -> None:
+        import subprocess
+        from legends_ytdlp.process import redact_sensitive_text, run_command
+
+        raw_json = json.dumps(
+            {
+                "id": "jNQXAC9IVRw",
+                "title": "Me at the zoo",
+                "heatmap": [
+                    {"start_time": 3.04, "end_time": 3.23, "value": 0.1234567890123456},
+                    {"start_time": 3.23, "end_time": 3.42, "value": 0.9876543210987654},
+                ],
+            }
+        )
+        # Redaction must preserve 16-digit decimal fractions in JSON floats
+        self.assertEqual(redact_sensitive_text(raw_json), raw_json)
+        # Still redacts genuine standalone 16-digit Mullvad account numbers
+        self.assertEqual(
+            redact_sensitive_text("Logged into account 1234567890123456."),
+            "Logged into account ************3456.",
+        )
+
+        completed = subprocess.CompletedProcess(args=["yt-dlp"], returncode=0, stdout=raw_json, stderr="")
+        with patch("legends_ytdlp.process.subprocess.run", return_value=completed):
+            cmd_res = run_command(["yt-dlp", "--dump-single-json", "https://www.youtube.com/watch?v=jNQXAC9IVRw"])
+        parsed = parse_inventory_json("https://www.youtube.com/watch?v=jNQXAC9IVRw", cmd_res.stdout, cmd_res.stderr)
+        self.assertEqual(len(parsed.entries), 1)
+        self.assertEqual(parsed.entries[0]["id"], "jNQXAC9IVRw")
+        self.assertAlmostEqual(parsed.entries[0]["heatmap"][0]["value"], 0.1234567890123456)
+
 
 if __name__ == "__main__":
     unittest.main()

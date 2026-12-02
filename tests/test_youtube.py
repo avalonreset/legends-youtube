@@ -1167,13 +1167,47 @@ class UploadAndCliTests(unittest.TestCase):
                 self.assertFalse(s_info["is_16_9"])
                 self.assertEqual(s_info["warnings"], [])
 
-            # Low-res 9:16 warns about 720x1280 resolution, NOT aspect ratio
+            # Low-res 9:16 warns about 640px minimum width and 720x1280 resolution, NOT aspect ratio
             low_shorts = root / "shorts_low.png"
             low_shorts.write_bytes(_make_minimal_png(360, 640))
             low_info = inspect_thumbnail(low_shorts)
+            self.assertFalse(low_info["valid"])
+            self.assertFalse(low_info["meets_min_width"])
             self.assertTrue(low_info["is_9_16"])
+            self.assertTrue(any("640px" in w for w in low_info["warnings"]))
             self.assertTrue(any("720x1280" in w for w in low_info["warnings"]))
             self.assertFalse(any("Aspect ratio" in w for w in low_info["warnings"]))
+
+            # FRICTION-02: Square 1080x1080 and 720x720 exempt from 1280x720 widescreen warning
+            for dim in (720, 1080):
+                sq_thumb = root / f"square_{dim}x{dim}.png"
+                sq_thumb.write_bytes(_make_minimal_png(dim, dim))
+                sq_info = inspect_thumbnail(sq_thumb)
+                self.assertTrue(sq_info["valid"])
+                self.assertTrue(sq_info["meets_min_width"])
+                self.assertTrue(sq_info["is_square"])
+                self.assertEqual(sq_info["warnings"], [])
+
+            # Sub-720 square >= 640px warns on 720x720 square recommendation but stays valid
+            sq_640 = root / "square_640x640.png"
+            sq_640.write_bytes(_make_minimal_png(640, 640))
+            sq_640_info = inspect_thumbnail(sq_640)
+            self.assertTrue(sq_640_info["valid"])
+            self.assertTrue(any("720x720" in w for w in sq_640_info["warnings"]))
+            self.assertFalse(any("640px" in w for w in sq_640_info["warnings"]))
+
+            # Below 640px minimum width (e.g. 320x180) fails validation and CLI exits 1
+            tiny_thumb = root / "tiny_320x180.png"
+            tiny_thumb.write_bytes(_make_minimal_png(320, 180))
+            tiny_info = inspect_thumbnail(tiny_thumb)
+            self.assertFalse(tiny_info["valid"])
+            self.assertFalse(tiny_info["meets_min_width"])
+            self.assertTrue(any("640px" in w for w in tiny_info["warnings"]))
+            tiny_buf = io.StringIO()
+            with redirect_stdout(tiny_buf):
+                rc_tiny = cli_main(["thumbnail-check", "--image", str(tiny_thumb)])
+            self.assertEqual(rc_tiny, 1)
+            self.assertFalse(json.loads(tiny_buf.getvalue())["valid"])
 
             # Over-50 MB thumbnail rejected cleanly without reading full file
             import stat as stat_mod
@@ -1396,10 +1430,10 @@ class UploadAndCliTests(unittest.TestCase):
 
         # API client + inventory helper + CLI batch-stats
         client = YouTubeClient(api_key="test_key")
-        called_urls: list[str] = []
+        called_requests: list[tuple[str, str, dict[str, Any]]] = []
 
         def fake_request_json(method: str, url: str, **kwargs: Any) -> dict[str, Any]:
-            called_urls.append(f"{method} {url} {kwargs.get('params')}")
+            called_requests.append((method, url, dict(kwargs.get("params") or {})))
             return {
                 "items": [
                     {
@@ -1418,7 +1452,13 @@ class UploadAndCliTests(unittest.TestCase):
         self.assertEqual(stats_res["missing_video_ids"], ["VidMiss0001"])
         self.assertEqual(stats_res["stats"][0]["views"], 1500)
         self.assertIn("2026-11-16", stats_res["metric_boundary_note"])
-        self.assertIn("/videos/batchGetStats", called_urls[0])
+        self.assertEqual(called_requests[0][0], "GET")
+        self.assertTrue(called_requests[0][1].endswith("/videos:batchGetStats"))
+        self.assertNotIn("/videos/batchGetStats", called_requests[0][1])
+        self.assertEqual(
+            called_requests[0][2],
+            {"part": "statistics", "id": "dQw4w9WgXcQ,VidMiss0001"},
+        )
 
         # CLI batch-stats via mocked YouTubeClient.from_credentials
         buf = io.StringIO()
@@ -1538,6 +1578,68 @@ class UploadAndCliTests(unittest.TestCase):
             self.assertIn("quota_units", route)
             self.assertIn("quota_bucket", route)
             self.assertIn("paid_api", route)
+
+    def test_bug03_resolve_credentials_prefers_token_file_client_pair_over_google_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dotenv_google = root / "google.env"
+            dotenv_google.write_text(
+                "GOOGLE_CLIENT_ID=google_fallback_cid\n"
+                "GOOGLE_CLIENT_SECRET=google_fallback_csec\n",
+                encoding="utf-8",
+            )
+            token_paired = root / "paired_token.json"
+            token_paired.write_text(
+                json.dumps(
+                    {
+                        "refresh_token": "tok_refresh_from_file",
+                        "client_id": "token_file_cid",
+                        "client_secret": "token_file_csec",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            token_unpaired = root / "unpaired_token.json"
+            token_unpaired.write_text(
+                json.dumps({"refresh_token": "tok_refresh_only"}),
+                encoding="utf-8",
+            )
+
+            # Paired token file beats GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET fallback from --dotenv
+            with patch.dict(os.environ, {}, clear=True):
+                creds = resolve_credentials(dotenv_path=dotenv_google, token_file=token_paired)
+            self.assertEqual(creds["refresh_token"], "tok_refresh_from_file")
+            self.assertEqual(creds["client_id"], "token_file_cid")
+            self.assertEqual(creds["client_secret"], "token_file_csec")
+            self.assertTrue(creds["has_oauth_refresh"])
+
+            # Explicit YOUTUBE_CLIENT_ID/YOUTUBE_CLIENT_SECRET still overrides token file
+            with patch.dict(
+                os.environ,
+                {"YOUTUBE_CLIENT_ID": "explicit_yt_cid", "YOUTUBE_CLIENT_SECRET": "explicit_yt_csec"},
+                clear=True,
+            ):
+                creds_override = resolve_credentials(dotenv_path=dotenv_google, token_file=token_paired)
+            self.assertEqual(creds_override["client_id"], "explicit_yt_cid")
+            self.assertEqual(creds_override["client_secret"], "explicit_yt_csec")
+
+            # Token file without its own client pair still falls back to GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET
+            with patch.dict(os.environ, {}, clear=True):
+                creds_fallback = resolve_credentials(dotenv_path=dotenv_google, token_file=token_unpaired)
+            self.assertEqual(creds_fallback["client_id"], "google_fallback_cid")
+            self.assertEqual(creds_fallback["client_secret"], "google_fallback_csec")
+
+    def test_bug04_doctor_live_and_auth_status_live_clean_missing_credentials_error(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            for subcmd in ("doctor", "auth-status"):
+                err_buf = io.StringIO()
+                with redirect_stderr(err_buf):
+                    rc = cli_main([subcmd, "--live", "--json"])
+                self.assertEqual(rc, 1)
+                payload = json.loads(err_buf.getvalue())
+                self.assertFalse(payload["ok"])
+                self.assertIn("No YouTube credentials configured", payload["error"])
+                self.assertNotIn("Specify channel_id or mine=True", payload["error"])
 
 
 if __name__ == "__main__":

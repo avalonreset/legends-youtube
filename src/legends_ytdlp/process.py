@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Iterable
 
 
-_ACCOUNT_RE = re.compile(r"\b\d{16}\b")
+_ACCOUNT_RE = re.compile(r"(?<![\w.])\d{16}(?!\w|\.\d)")
 
 
 def redact_sensitive_text(value: str | bytes | None) -> str:

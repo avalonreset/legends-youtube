@@ -100,8 +100,13 @@ def print_pacing_notice(url_count: int) -> None:
         print(f"Bulk batch ({url_count} URLs) acknowledged with --bulk. Default pacing applies.")
 
 
-def print_check(name: str, ok: bool, detail: str) -> None:
-    marker = "PASS" if ok else "FAIL"
+def print_check(name: str, ok: bool, detail: str, *, required: bool = True) -> None:
+    if ok:
+        marker = "PASS"
+    elif required:
+        marker = "FAIL"
+    else:
+        marker = "WARN"
     print(f"[{marker}] {name}: {detail}")
 
 
@@ -157,7 +162,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     ok = overall_ok(checks, require_connected=require_connected or production)
     if as_text:
         for check in checks:
-            print_check(check.name, check.ok, check.detail)
+            print_check(check.name, check.ok, check.detail, required=check.required)
     else:
         payload = {
             "ok": ok,
@@ -227,7 +232,7 @@ def cmd_setup_production(args: argparse.Namespace) -> int:
             return 1
     checks = run_doctor(production=True)
     for check in checks:
-        print_check(check.name, check.ok, check.detail)
+        print_check(check.name, check.ok, check.detail, required=check.required)
     return 0 if overall_ok(checks, require_connected=True) else 1
 
 
@@ -550,7 +555,7 @@ def cmd_inventory(args: argparse.Namespace) -> int:
         checks = run_doctor(production=True)
         if not overall_ok(checks, require_connected=True):
             for check in checks:
-                print_check(check.name, check.ok, check.detail)
+                print_check(check.name, check.ok, check.detail, required=check.required)
             print("VPN production doctor failed. Inventory did not start.", file=sys.stderr)
             return 1
     live_statuses = {value.lower() for value in args.live_status} if args.live_status else None
@@ -646,7 +651,7 @@ def cmd_preflight(args: argparse.Namespace) -> int:
     vpn = args.with_vpn
     checks = preflight_batch(Path(args.manifest), require_connected=vpn, production=vpn)
     for check in checks:
-        print_check(check.name, check.ok, check.detail)
+        print_check(check.name, check.ok, check.detail, required=check.required)
     return 0 if preflight_ok(checks, require_connected=vpn) else 1
 
 
@@ -669,7 +674,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     print(f"Ledger statuses: {json.dumps(summary.ledger_statuses, sort_keys=True)}")
     print(f"Ledger warnings: {summary.ledger_warnings}")
     for check in checks:
-        print_check(check.name, check.ok, check.detail)
+        print_check(check.name, check.ok, check.detail, required=check.required)
     return 0 if all(check.ok for check in checks) else 1
 
 
@@ -751,7 +756,7 @@ def cmd_intelligence_doctor(args: argparse.Namespace) -> int:
         require_gpu=args.require_gpu,
     )
     for check in checks:
-        print_check(check.name, check.ok, check.detail)
+        print_check(check.name, check.ok, check.detail, required=check.required)
     return 0 if all(check.ok for check in checks) else 1
 
 
@@ -1105,12 +1110,12 @@ def cmd_run(args: argparse.Namespace) -> int:
                 print("Preflight passed after Mullvad recovery.")
             else:
                 for check in checks:
-                    print_check(check.name, check.ok, check.detail)
+                    print_check(check.name, check.ok, check.detail, required=check.required)
                 print("Preflight failed after Mullvad recovery. Batch did not start.", file=sys.stderr)
                 return 1
         else:
             for check in checks:
-                print_check(check.name, check.ok, check.detail)
+                print_check(check.name, check.ok, check.detail, required=check.required)
             print("Preflight failed. Batch did not start.", file=sys.stderr)
             return 1
     if not args.dry_run and not args.yes:

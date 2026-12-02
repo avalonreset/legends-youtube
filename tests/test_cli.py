@@ -12,6 +12,7 @@ from legends_ytdlp.cli import (
     build_parser,
     cmd_mullvad_dns_custom,
     cmd_mullvad_relay_location,
+    cmd_preflight,
     cmd_run,
     cmd_ytdlp_check,
 )
@@ -221,6 +222,39 @@ class CliTests(unittest.TestCase):
             self.assertEqual(cmd_mullvad_dns_custom(argparse.Namespace(servers=["not-an-ip"])), 2)
         self.assertIn("Refusing option-like", stderr.getvalue())
         self.assertIn("Invalid DNS server IP", stderr.getvalue())
+
+    def test_friction01_preflight_renders_optional_non_passing_checks_as_warn(self) -> None:
+        checks = [
+            Check("yt-dlp", True, "yt-dlp (2026.11.23)", required=True),
+            Check("yt-dlp-ejs", False, "yt_dlp_ejs not installed (advisory)", required=False),
+        ]
+        args = argparse.Namespace(manifest="manifest.json", with_vpn=False)
+        stdout = io.StringIO()
+        with (
+            patch("legends_ytdlp.cli.preflight_batch", return_value=checks),
+            contextlib.redirect_stdout(stdout),
+        ):
+            rc = cmd_preflight(args)
+        self.assertEqual(rc, 0)
+        out = stdout.getvalue()
+        self.assertIn("[PASS] yt-dlp:", out)
+        self.assertIn("[WARN] yt-dlp-ejs:", out)
+        self.assertNotIn("[FAIL] yt-dlp-ejs:", out)
+
+        # Required failing checks still render as [FAIL] and return 1
+        failing_checks = [
+            Check("output path", False, "missing", required=True),
+            Check("yt-dlp-ejs", False, "advisory", required=False),
+        ]
+        stdout_fail = io.StringIO()
+        with (
+            patch("legends_ytdlp.cli.preflight_batch", return_value=failing_checks),
+            contextlib.redirect_stdout(stdout_fail),
+        ):
+            rc_fail = cmd_preflight(args)
+        self.assertEqual(rc_fail, 1)
+        self.assertIn("[FAIL] output path:", stdout_fail.getvalue())
+        self.assertIn("[WARN] yt-dlp-ejs:", stdout_fail.getvalue())
 
 class YtdlpCheckTests(unittest.TestCase):
     def run_check(self, info, upstream="2026.08.19"):

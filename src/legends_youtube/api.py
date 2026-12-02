@@ -361,9 +361,14 @@ def resolve_credentials(
             merged.setdefault(k, v)
 
     access_token = (merged.get("YOUTUBE_ACCESS_TOKEN") or "").strip()
-    refresh_token = (merged.get("YOUTUBE_REFRESH_TOKEN") or "").strip()
-    client_id = (merged.get("YOUTUBE_CLIENT_ID") or merged.get("GOOGLE_CLIENT_ID") or "").strip()
-    client_secret = (merged.get("YOUTUBE_CLIENT_SECRET") or merged.get("GOOGLE_CLIENT_SECRET") or "").strip()
+    env_refresh_token = (merged.get("YOUTUBE_REFRESH_TOKEN") or "").strip()
+    explicit_client_id = (merged.get("YOUTUBE_CLIENT_ID") or "").strip()
+    explicit_client_secret = (merged.get("YOUTUBE_CLIENT_SECRET") or "").strip()
+    fallback_client_id = (merged.get("GOOGLE_CLIENT_ID") or "").strip()
+    fallback_client_secret = (merged.get("GOOGLE_CLIENT_SECRET") or "").strip()
+    refresh_token = env_refresh_token
+    client_id = explicit_client_id or fallback_client_id
+    client_secret = explicit_client_secret or fallback_client_secret
     api_key = (merged.get("YOUTUBE_API_KEY") or "").strip()
     channel_id = (merged.get("YOUTUBE_CHANNEL_ID") or "").strip()
     scopes: list[str] = []
@@ -373,9 +378,20 @@ def resolve_credentials(
         _, token_data, _ = safe_read_json_file(resolved_token_file, label="OAuth token JSON")
         if isinstance(token_data, dict):
             access_token = access_token or str(token_data.get("token") or token_data.get("access_token") or "").strip()
-            refresh_token = refresh_token or str(token_data.get("refresh_token") or "").strip()
-            client_id = client_id or str(token_data.get("client_id") or "").strip()
-            client_secret = client_secret or str(token_data.get("client_secret") or "").strip()
+            token_refresh_token = str(token_data.get("refresh_token") or "").strip()
+            token_client_id = str(token_data.get("client_id") or "").strip()
+            token_client_secret = str(token_data.get("client_secret") or "").strip()
+            refresh_from_token_file = (not env_refresh_token) and bool(token_refresh_token)
+            refresh_token = env_refresh_token or token_refresh_token
+            if refresh_from_token_file:
+                # Prefer the OAuth client pair bundled with the token file's refresh_token
+                # over generic GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET fallbacks from --dotenv,
+                # while still honoring explicit YOUTUBE_CLIENT_ID/YOUTUBE_CLIENT_SECRET overrides.
+                client_id = explicit_client_id or token_client_id or fallback_client_id
+                client_secret = explicit_client_secret or token_client_secret or fallback_client_secret
+            else:
+                client_id = explicit_client_id or fallback_client_id or token_client_id
+                client_secret = explicit_client_secret or fallback_client_secret or token_client_secret
             raw_scopes = token_data.get("scopes") or token_data.get("scope") or []
             if isinstance(raw_scopes, str):
                 scopes = [s.strip() for s in raw_scopes.split() if s.strip()]
@@ -739,8 +755,8 @@ class YouTubeClient:
             chunk = cleaned[start : start + 50]
             resp = self.request_json(
                 "GET",
-                f"{self.data_base_url}/videos/batchGetStats",
-                params={"id": ",".join(chunk)},
+                f"{self.data_base_url}/videos:batchGetStats",
+                params={"part": "statistics", "id": ",".join(chunk)},
             )
             for item in resp.get("items") or []:
                 if isinstance(item, dict):

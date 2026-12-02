@@ -662,9 +662,18 @@ def main(argv: list[str] | None = None) -> int:
             if args.expected_channel_id:
                 validate_channel_id(args.expected_channel_id)
             if args.live:
+                if not creds.get("has_oauth") and not creds.get("has_api_key"):
+                    raise YouTubeError(
+                        "No YouTube credentials configured. Set YOUTUBE_API_KEY (read-only public) or OAuth env vars / --token-file."
+                    )
+                target_channel_id = args.expected_channel_id or creds.get("channel_id") or None
+                if not creds.get("has_oauth") and not target_channel_id:
+                    raise YouTubeError(
+                        "Live channel check with API key requires --expected-channel-id or YOUTUBE_CHANNEL_ID (or provide OAuth credentials)."
+                    )
                 client = YouTubeClient.from_credentials(creds)
                 ch = client.get_channel(
-                    channel_id=args.expected_channel_id or creds.get("channel_id") or None,
+                    channel_id=target_channel_id,
                     mine=bool(creds.get("has_oauth")),
                 )
                 actual_id = str(ch.get("id") or "")
@@ -702,9 +711,18 @@ def main(argv: list[str] | None = None) -> int:
                 validate_channel_id(args.expected_channel_id)
             live_info = None
             if args.live:
+                if not creds.get("has_oauth") and not creds.get("has_api_key"):
+                    raise YouTubeError(
+                        "No YouTube credentials configured. Set YOUTUBE_API_KEY (read-only public) or OAuth env vars / --token-file."
+                    )
+                target_channel_id = args.expected_channel_id or creds.get("channel_id") or None
+                if not creds.get("has_oauth") and not target_channel_id:
+                    raise YouTubeError(
+                        "Live channel check with API key requires --expected-channel-id or YOUTUBE_CHANNEL_ID (or provide OAuth credentials)."
+                    )
                 client = YouTubeClient.from_credentials(creds)
                 ch = client.get_channel(
-                    channel_id=args.expected_channel_id or creds.get("channel_id") or None,
+                    channel_id=target_channel_id,
                     mine=bool(creds.get("has_oauth")),
                 )
                 actual_id = str(ch.get("id") or "")
@@ -957,7 +975,13 @@ def main(argv: list[str] | None = None) -> int:
 
         if cmd == "thumbnail-check":
             res = inspect_thumbnail(args.image)
-            return _emit(res, as_json=args.json, output_path=args.output, overwrite=args.overwrite)
+            return _emit(
+                res,
+                as_json=args.json,
+                output_path=args.output,
+                overwrite=args.overwrite,
+                exit_code=0 if res.get("valid") else 1,
+            )
 
         if cmd == "draft-freeze":
             frozen = freeze_draft_plan(

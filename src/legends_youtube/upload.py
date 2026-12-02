@@ -23,6 +23,7 @@ from .api import (
 )
 
 MAX_THUMBNAIL_BYTES = 50 * 1024 * 1024  # 50 MB YouTube Data API thumbnails.set limit (raised 2026-09-14)
+MIN_THUMBNAIL_WIDTH = 640  # YouTube minimum thumbnail width floor (640px)
 MAX_VIDEO_BYTES = 256 * 1024 * 1024 * 1024  # 256 GB YouTube upload limit
 DEFAULT_CHUNK_BYTES = 8 * 1024 * 1024
 
@@ -110,11 +111,21 @@ def inspect_thumbnail(path: str | Path) -> dict[str, Any]:
     is_16_9 = abs(ratio - (16.0 / 9.0)) <= 0.02
     is_9_16 = abs(ratio - (9.0 / 16.0)) <= 0.02
     is_square = width == height
+    meets_min_width = width >= MIN_THUMBNAIL_WIDTH
     warnings: list[str] = []
+    if not meets_min_width:
+        warnings.append(
+            f"Width {width}px is below YouTube's {MIN_THUMBNAIL_WIDTH}px minimum thumbnail width."
+        )
     if is_9_16:
         if width < 720 or height < 1280:
             warnings.append(
                 f"Resolution {width}x{height} is below YouTube Shorts recommended 720x1280 minimum."
+            )
+    elif is_square:
+        if width < 720 or height < 720:
+            warnings.append(
+                f"Resolution {width}x{height} is below recommended 720x720 minimum for 1:1 square thumbnails."
             )
     elif width < 1280 or height < 720:
         warnings.append(f"Resolution {width}x{height} is below YouTube's recommended 1280x720 minimum.")
@@ -124,11 +135,13 @@ def inspect_thumbnail(path: str | Path) -> dict[str, Any]:
         )
 
     return {
-        "valid": True,
+        "valid": meets_min_width,
         "path": str(resolved),
         "format": fmt,
         "width": width,
         "height": height,
+        "min_width": MIN_THUMBNAIL_WIDTH,
+        "meets_min_width": meets_min_width,
         "aspect_ratio": ratio,
         "is_16_9": is_16_9,
         "is_9_16": is_9_16,
@@ -206,6 +219,10 @@ def freeze_draft_plan(
         raise YouTubeError("Description must not contain '<' or '>' angle brackets (rejected by YouTube Data API v3).")
 
     thumb_info = inspect_thumbnail(thumbnail_path)
+    if not thumb_info["valid"]:
+        raise YouTubeError(
+            f"Thumbnail width {thumb_info['width']}px is below YouTube's {MIN_THUMBNAIL_WIDTH}px minimum width."
+        )
 
     paths = {
         "video": str(vid_resolved),
