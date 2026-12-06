@@ -188,7 +188,7 @@ def freeze_draft_plan(
     playlist_title: str = "",
     category_id: str = "27",
     language: str = "en",
-    notify_subscribers: bool = False,
+    notify_subscribers: bool = True,
     paid_product_placement: bool = False,
 ) -> dict[str, Any]:
     """Create a SHA-256 hash-locked private-draft upload plan after verifying all 4 local assets."""
@@ -394,7 +394,7 @@ def execute_private_draft_upload(
 
     init_url = (
         f"{client.upload_base_url}/videos?uploadType=resumable&part=snippet,status,paidProductPlacementDetails"
-        f"&notifySubscribers={'true' if plan.get('notifySubscribers', False) else 'false'}"
+        f"&notifySubscribers={'true' if plan.get('notifySubscribers', True) else 'false'}"
     )
     client._validate_api_url(init_url)
     init_req = urllib.request.Request(

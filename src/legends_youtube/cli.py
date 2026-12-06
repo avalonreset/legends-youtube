@@ -376,8 +376,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_dfreeze.add_argument(
         "--notify-subscribers",
         action=argparse.BooleanOptionalAction,
-        default=False,
-        help="Whether YouTube should push upload notifications to subscribers (default False).",
+        default=True,
+        help="Whether YouTube should push upload notifications to subscribers (default True; pass --no-notify-subscribers to suppress).",
     )
     p_dfreeze.add_argument(
         "--paid-product-placement",
