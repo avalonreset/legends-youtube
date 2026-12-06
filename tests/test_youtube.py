@@ -791,7 +791,87 @@ class UploadAndCliTests(unittest.TestCase):
             self.assertEqual(upload_res["channel_id"], "UC_x5XG1OV2P6uZZ5FSM9Ttw")
             init_req = seen_requests[0]
             self.assertEqual(init_req.get_header("X-upload-content-type"), "video/quicktime")
+            self.assertIn("notifySubscribers=false", init_req.full_url)
             self.assertEqual(put_attempt, 2)
+
+    def test_draft_notify_subscribers_defaults_true_with_opt_out(self) -> None:
+        from legends_youtube.cli import build_parser
+
+        parser = build_parser()
+        base_argv = [
+            "draft-freeze",
+            "--video", "video.mp4",
+            "--title-file", "title.txt",
+            "--description-file", "description.txt",
+            "--thumbnail", "thumb.png",
+            "--channel-id", "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+        ]
+        default_args = parser.parse_args(base_argv)
+        self.assertTrue(default_args.notify_subscribers)
+        opt_out_args = parser.parse_args([*base_argv, "--no-notify-subscribers"])
+        self.assertFalse(opt_out_args.notify_subscribers)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vid = root / "video.mp4"
+            title = root / "title.txt"
+            desc = root / "description.txt"
+            thumb = root / "thumb.png"
+            vid.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 512)
+            title.write_text("default notify subscribers check\n", encoding="utf-8")
+            desc.write_text("00:00 Intro\n01:00 Middle\n02:00 End\n", encoding="utf-8")
+            thumb.write_bytes(_make_minimal_png(1280, 720))
+
+            frozen = freeze_draft_plan(
+                video_path=vid,
+                title_path=title,
+                description_path=desc,
+                thumbnail_path=thumb,
+                channel_id="UC_x5XG1OV2P6uZZ5FSM9Ttw",
+            )
+            verified = verify_frozen_draft_plan(frozen)
+            self.assertTrue(verified["notifySubscribers"])
+
+            live_client = YouTubeClient(access_token="tok")
+            seen_urls: list[str] = []
+
+            class FakeResp:
+                def __init__(self, headers: dict[str, str], body: bytes) -> None:
+                    self.status = 200
+                    self.headers = headers
+                    self._body = body
+
+                def read(self, _n: int = -1) -> bytes:
+                    return self._body
+
+                def __enter__(self) -> FakeResp:
+                    return self
+
+                def __exit__(self, *args: Any) -> None:
+                    pass
+
+            def fake_open(req: urllib.request.Request, timeout: float = 60.0) -> FakeResp:
+                seen_urls.append(req.full_url)
+                if req.get_method() == "POST" and "uploadType=resumable" in req.full_url:
+                    return FakeResp(
+                        {"Location": "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=s1"},
+                        b"",
+                    )
+                if req.get_method() == "PUT":
+                    return FakeResp({}, json.dumps({"id": "VidLong0002", "status": {"privacyStatus": "private"}}).encode("utf-8"))
+                return FakeResp({}, b'{"items":[{"default":{"url":"https://i.ytimg.com/vi/VidLong0002/default.jpg"}}]}')
+
+            with (
+                patch.object(live_client, "get_channel", return_value={"id": "UC_x5XG1OV2P6uZZ5FSM9Ttw"}),
+                patch.object(live_client._opener, "open", side_effect=fake_open),
+            ):
+                execute_private_draft_upload(
+                    live_client,
+                    frozen,
+                    confirm_phrase="UPLOAD_PRIVATE_DRAFT UC_x5XG1OV2P6uZZ5FSM9Ttw",
+                    apply=True,
+                )
+            self.assertIn("notifySubscribers=true", seen_urls[0])
 
     def test_cli_doctor_knowledge_pack_and_lint_exit_codes(self) -> None:
         res = resolve_resources()

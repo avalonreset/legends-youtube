@@ -89,7 +89,7 @@ Publishing a video involves more than an MP4 file. YouTube Studio rejects malfor
 
 - **Pre-recording Idea Radar (`score-idea`) and Retention X-Ray (`retention-xray`).** Scores candidate ideas across timing (Day 4 to 30 Prime vs Day 31 to 180 Evergreen), search surface, proof advantage, and channel fit, compiles transcripts into chapters and Shorts gem-cuts (`transcript-package`), and aligns retention cliffs with exact spoken sentences.
 - **Offline Studio linters (`chapters-lint`, `quiz-lint`, `thumbnail-check`, `related-guard`, `house-style-lint`).** Verifies `00:00` chapter starts, minimum 3 chapters, and `>= 10s` steps; validates Studio Video Quizzes (`ytve-posts-modal`, `<= 80` char options, `MM:SS:FF` timestamps); checks PNG/JPEG thumbnails (`<= 50 MB`, 16:9, 9:16 Shorts, or 1:1); and guards Shorts `Related video` batch checklists.
-- **Private-only draft uploads (`draft-freeze` -> `draft-upload`).** Freezes your video, title, description, and thumbnail into a SHA-256 manifest and executes resumable uploads hard-locked to `privacyStatus="private"` and `notifySubscribers=false` behind an explicit confirmation phrase.
+- **Private-only draft uploads (`draft-freeze` -> `draft-upload`).** Freezes your video, title, description, and thumbnail into a SHA-256 manifest and executes resumable uploads hard-locked to `privacyStatus="private"` with `notifySubscribers=true` by default (pass `--no-notify-subscribers` to suppress) behind an explicit confirmation phrase.
 
 ---
 

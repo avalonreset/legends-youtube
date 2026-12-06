@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Changed `draft-freeze` and `draft-upload` default `notify_subscribers` (`notifySubscribers`) from `False` to `True` so subscriber upload notifications are enabled by default; pass `--no-notify-subscribers` on `draft-freeze` to suppress them.
+
 ## 0.3.0 (2026-12-02)
 
 - Retry stale YouTube Data API v3 readbacks with bounded exponential backoff in `metadata-apply` while failing closed immediately on `privacyStatus` drift.

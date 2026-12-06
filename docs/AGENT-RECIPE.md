@@ -160,7 +160,7 @@ legends-youtube house-style-lint --title "I made God's grace visible in ai" --js
 
 ## 10. SHA-256 Frozen Private-Draft Upload (`draft-freeze`, `draft-upload`)
 
-Uploads are strictly locked to `privacyStatus="private"` (load-bearing after the `2026-11-02` public-default API change) and always send explicit `paidProductPlacementDetails` (`{"hasPaidProductPlacement": false}` by default; pass `--paid-product-placement` to opt in, per the `2026-11-16` API policy):
+Uploads are strictly locked to `privacyStatus="private"` (load-bearing after the `2026-11-02` public-default API change), default to `notifySubscribers=true` (pass `--no-notify-subscribers` on `draft-freeze` to suppress subscriber notifications), and always send explicit `paidProductPlacementDetails` (`{"hasPaidProductPlacement": false}` by default; pass `--paid-product-placement` to opt in, per the `2026-11-16` API policy):
 
 ```bash
 legends-youtube draft-freeze \
