@@ -8,7 +8,7 @@ tags: [domain, release, community]
 
 # Community Release
 
-This domain covers turning the tool into something the Legends / Skool community can actually use.
+This domain covers turning the tool into something the Legends community can actually use.
 
 ## Release Promise
 
