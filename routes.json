@@ -1,7 +1,7 @@
 {
   "schema": "legends.routes/v1",
   "module": "legends-youtube",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "entrypoints": [
     "legends-youtube",
     "legends-yt-dlp",
@@ -447,7 +447,7 @@
       "id": "legends-yt-dlp:doctor",
       "cli": "legends-yt-dlp",
       "command": "doctor",
-      "summary": "Check yt-dlp minimum security floor (>=2026.10.26), age, ffmpeg, advisory yt-dlp-ejs, and optional Mullvad VPN posture.",
+      "summary": "Check yt-dlp minimum security floor (>=2026.10.26), age, ffmpeg, advisory yt-dlp-ejs version pairing, advisory JS runtime, and optional Mullvad VPN posture.",
       "mode": "read-only",
       "requires_confirmation": false,
       "auth": "none",

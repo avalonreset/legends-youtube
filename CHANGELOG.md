@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 (2026-12-19)
 
 - Changed `draft-freeze` and `draft-upload` default `notify_subscribers` (`notifySubscribers`) from `False` to `True` so subscriber upload notifications are enabled by default; pass `--no-notify-subscribers` on `draft-freeze` to suppress them.
+- Raised the `yt-dlp` package dependency floor to `yt-dlp[default]>=2026.12.12` (bringing `2026.12.06` `tcl` player JS 8-digit `signatureTimestamp` and `web` default client fixes plus `2026.12.12` `tv_simply`, webpage client, livestream muxed m3u8, fragment downloader option, and numeric format-filter fixes alongside `yt-dlp-ejs==0.9.0`) while keeping the `MIN_SAFE_YTDLP_VERSION` security floor at `2026.10.26`.
+- Upgraded `legends-yt-dlp doctor` `ejs_check` to report the installed `yt-dlp-ejs` version and emit a non-blocking advisory warning whenever installed `yt-dlp-ejs` is missing or mismatches the version expected by the resolved `yt-dlp` installation, and surfaced an advisory (`required=False`) JS runtime check in `doctor --offline` (noting `yt-dlp[default,deno]` as an optional convenience when no system JS runtime is installed).
+- Updated `find_ytdlp()` to prefer a strictly newer verified managed binary in `.local/bin` over an older venv or PATH copy, extended `find_js_runtime()` detection to cover `deno` (including venv-installed `deno`), `node`, `quickjs` (`qjs`), and `bun`, and documented why `--remote-components` stays blocked in `yt-dlp.conf`.
+- Added hermetic YouTube API hardening tests covering draft privacy guards, quota 403 handling, OAuth refresh failure, analytics paging, and metadata limits.
 
 ## 0.3.0 (2026-12-02)
 

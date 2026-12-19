@@ -5,10 +5,13 @@ from pathlib import Path
 from legends_ytdlp.tools import (
     MIN_SAFE_YTDLP_VERSION,
     SafeGitHubRedirectHandler,
+    ToolInfo,
     compare_ytdlp_versions,
     download_file,
     expected_sha256_from_sums,
+    expected_ytdlp_ejs_version,
     fetch_upstream_ytdlp_version,
+    find_js_runtime,
     find_ytdlp,
     find_ytdlp_ejs,
     parse_ytdlp_release_date,
@@ -146,6 +149,8 @@ class ToolTests(unittest.TestCase):
         from unittest.mock import patch
 
         self.assertEqual(MIN_SAFE_YTDLP_VERSION, (2026, 10, 26))
+        pyproject_text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('"yt-dlp[default]>=2026.12.12"', pyproject_text)
         old_detail = ytdlp_security_floor_detail(Path("yt-dlp"), "2026.10.20")
         self.assertIsNotNone(old_detail)
         self.assertIn("2026.10.26", old_detail or "")
@@ -171,11 +176,190 @@ class ToolTests(unittest.TestCase):
             missing = find_ytdlp_ejs()
             self.assertFalse(missing.ok)
             self.assertIn("yt_dlp_ejs", missing.detail)
+            self.assertIn("yt-dlp[default]>=2026.12.12", missing.detail)
 
         with (
             patch("legends_ytdlp.tools.importlib.util.find_spec", return_value=SimpleNamespace(origin="yt_dlp_ejs/__init__.py")),
-            patch("legends_ytdlp.tools.importlib.metadata.version", return_value="0.8.0"),
+            patch("legends_ytdlp.tools.importlib.metadata.version", return_value="0.9.0"),
         ):
             present = find_ytdlp_ejs()
             self.assertTrue(present.ok)
-            self.assertEqual(present.version, "0.8.0")
+            self.assertEqual(present.version, "0.9.0")
+
+    def test_expected_ytdlp_ejs_version_from_metadata_and_vendor_info(self) -> None:
+        import importlib.metadata
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        # 1. Exact pin from active Python env metadata when release dates match
+        ytdlp_pip = ToolInfo("yt-dlp", Path("Scripts/yt-dlp.exe"), "2026.12.12", True, "yt-dlp found")
+        with (
+            patch("legends_ytdlp.tools.importlib.metadata.version", return_value="2026.12.12"),
+            patch(
+                "legends_ytdlp.tools.importlib.metadata.requires",
+                return_value=["certifi", "yt-dlp-ejs==0.9.0; extra == 'default'", "yt-dlp-ejs==0.9.0; extra == 'pin'"],
+            ),
+        ):
+            self.assertEqual(expected_ytdlp_ejs_version(ytdlp_pip), "0.9.0")
+
+        # 1b. Leading-zero PEP 440 normalization (2026.12.06 == 2026.12.6)
+        ytdlp_zero_padded = ToolInfo("yt-dlp", Path("Scripts/yt-dlp.exe"), "2026.12.06", True, "yt-dlp found")
+        with (
+            patch("legends_ytdlp.tools.importlib.metadata.version", return_value="2026.12.6"),
+            patch(
+                "legends_ytdlp.tools.importlib.metadata.requires",
+                return_value=["certifi", "yt-dlp-ejs==0.9.0; extra == 'default'"],
+            ),
+        ):
+            self.assertEqual(expected_ytdlp_ejs_version(ytdlp_zero_padded), "0.9.0")
+
+        # 2. Managed standalone binary in LOCAL_BIN_DIR does not inherit pip metadata
+        with tempfile.TemporaryDirectory() as tmp:
+            local_bin = Path(tmp) / "bin"
+            local_bin.mkdir()
+            managed_exe = local_bin / "yt-dlp.exe"
+            managed_exe.write_bytes(b"")
+            managed_tool = ToolInfo("yt-dlp", managed_exe, "2026.12.12", True, "yt-dlp found")
+            with (
+                patch("legends_ytdlp.tools.LOCAL_BIN_DIR", local_bin),
+                patch("legends_ytdlp.tools.importlib.metadata.version", return_value="2026.11.23"),
+                patch("legends_ytdlp.tools.importlib.metadata.requires", return_value=["yt-dlp-ejs==0.8.0; extra == 'default'"]),
+            ):
+                self.assertIsNone(expected_ytdlp_ejs_version(managed_tool))
+
+        # 3. Active env fallback to vendor/_info.py when requires has no exact == pin
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg_root = Path(tmp) / "yt_dlp"
+            vendor_dir = pkg_root / "extractor" / "youtube" / "jsc" / "_builtin" / "vendor"
+            vendor_dir.mkdir(parents=True)
+            (pkg_root / "__init__.py").write_text("", encoding="utf-8")
+            (vendor_dir / "_info.py").write_text("VERSION = '0.9.0'\n", encoding="utf-8")
+            with (
+                patch("legends_ytdlp.tools.importlib.metadata.version", return_value="2026.12.12"),
+                patch("legends_ytdlp.tools.importlib.metadata.requires", return_value=[]),
+                patch("legends_ytdlp.tools.importlib.util.find_spec", return_value=SimpleNamespace(origin=str(pkg_root / "__init__.py"))),
+            ):
+                self.assertEqual(expected_ytdlp_ejs_version(ytdlp_pip), "0.9.0")
+
+        # 4. External venv pip script resolves sibling vendor/_info.py when active env has a different release
+        with tempfile.TemporaryDirectory() as tmp:
+            other_env = Path(tmp) / "other-venv"
+            scripts_dir = other_env / "Scripts"
+            vendor_dir = other_env / "Lib" / "site-packages" / "yt_dlp" / "extractor" / "youtube" / "jsc" / "_builtin" / "vendor"
+            scripts_dir.mkdir(parents=True)
+            vendor_dir.mkdir(parents=True)
+            other_exe = scripts_dir / "yt-dlp.exe"
+            other_exe.write_bytes(b"")
+            (vendor_dir / "_info.py").write_text("VERSION = '0.9.0'\n", encoding="utf-8")
+            (other_env / "Lib" / "site-packages" / "yt_dlp" / "version.py").write_text(
+                "__version__ = '2026.12.12'\n", encoding="utf-8"
+            )
+            other_tool = ToolInfo("yt-dlp", other_exe, "2026.12.12", True, "yt-dlp found")
+            with (
+                patch("legends_ytdlp.tools.importlib.metadata.version", side_effect=importlib.metadata.PackageNotFoundError("yt-dlp")),
+                patch("legends_ytdlp.tools.importlib.metadata.requires", side_effect=importlib.metadata.PackageNotFoundError("yt-dlp")),
+            ):
+                self.assertEqual(expected_ytdlp_ejs_version(other_tool), "0.9.0")
+                # Stale sibling site-packages with a different yt-dlp __version__ is ignored
+                newer_standalone = ToolInfo("yt-dlp", other_exe, "2026.12.20", True, "yt-dlp found")
+                self.assertIsNone(expected_ytdlp_ejs_version(newer_standalone))
+
+    def test_find_ytdlp_prefers_newer_managed_binary_over_older_venv(self) -> None:
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            venv_bin = root / "venv" / "yt-dlp.exe"
+            local_bin_dir = root / "local-bin"
+            managed_bin = local_bin_dir / "yt-dlp.exe"
+            venv_bin.parent.mkdir(parents=True)
+            local_bin_dir.mkdir(parents=True)
+            venv_bin.write_bytes(b"")
+            managed_bin.write_bytes(b"")
+
+            def fake_version(path: Path, *args: str) -> str:
+                return "2026.12.12" if path.resolve() == managed_bin.resolve() else "2026.11.23"
+
+            with (
+                patch("legends_ytdlp.tools._candidate_from_env", return_value=None),
+                patch("legends_ytdlp.tools._venv_ytdlp_candidates", return_value=[venv_bin]),
+                patch("legends_ytdlp.tools.shutil.which", return_value=None),
+                patch("legends_ytdlp.tools.LOCAL_BIN_DIR", local_bin_dir),
+                patch("legends_ytdlp.tools.version_for", side_effect=fake_version),
+                patch("legends_ytdlp.tools.ytdlp_stale_detail", return_value=None),
+            ):
+                info = find_ytdlp()
+                self.assertTrue(info.ok)
+                self.assertEqual(info.path.resolve(), managed_bin.resolve())
+                self.assertEqual(info.version, "2026.12.12")
+
+            # When venv binary is equal or newer, venv stays preferred
+            def fake_version_venv_newer(path: Path, *args: str) -> str:
+                return "2026.11.23" if path.resolve() == managed_bin.resolve() else "2026.12.12"
+
+            with (
+                patch("legends_ytdlp.tools._candidate_from_env", return_value=None),
+                patch("legends_ytdlp.tools._venv_ytdlp_candidates", return_value=[venv_bin]),
+                patch("legends_ytdlp.tools.shutil.which", return_value=None),
+                patch("legends_ytdlp.tools.LOCAL_BIN_DIR", local_bin_dir),
+                patch("legends_ytdlp.tools.version_for", side_effect=fake_version_venv_newer),
+                patch("legends_ytdlp.tools.ytdlp_stale_detail", return_value=None),
+            ):
+                info = find_ytdlp()
+                self.assertTrue(info.ok)
+                self.assertEqual(info.path.resolve(), venv_bin.resolve())
+                self.assertEqual(info.version, "2026.12.12")
+
+    def test_find_js_runtime_supports_quickjs_and_bun(self) -> None:
+        from unittest.mock import patch
+
+        def only_qjs(name: str, *, env_var: str | None = None, extra_candidates=None):
+            return Path("/usr/bin/qjs") if name == "qjs" else None
+
+        with (
+            patch("legends_ytdlp.tools.find_executable", side_effect=only_qjs),
+            patch("legends_ytdlp.tools.version_for", return_value="QuickJS version 2025-04-26") as ver,
+        ):
+            rt = find_js_runtime()
+            self.assertTrue(rt.ok)
+            self.assertEqual(rt.detail, "quickjs")
+            ver.assert_called_once_with(Path("/usr/bin/qjs"), "--help")
+
+        def only_bun(name: str, *, env_var: str | None = None, extra_candidates=None):
+            return Path("/usr/local/bin/bun") if name == "bun" else None
+
+        with (
+            patch("legends_ytdlp.tools.find_executable", side_effect=only_bun),
+            patch("legends_ytdlp.tools.version_for", return_value="1.3.2") as ver,
+        ):
+            rt = find_js_runtime()
+            self.assertTrue(rt.ok)
+            self.assertEqual(rt.detail, "bun")
+            ver.assert_called_once_with(Path("/usr/local/bin/bun"), "--version")
+
+        with patch("legends_ytdlp.tools.find_executable", return_value=None):
+            missing = find_js_runtime()
+            self.assertFalse(missing.ok)
+            self.assertIn("quickjs", missing.detail)
+            self.assertIn("bun", missing.detail)
+
+    def test_find_js_runtime_discovers_venv_deno(self) -> None:
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            venv_deno = Path(tmp) / "deno.exe"
+            venv_deno.write_bytes(b"")
+            with (
+                patch("legends_ytdlp.tools._candidate_from_env", return_value=None),
+                patch("legends_ytdlp.tools._venv_executable_candidates", return_value=[venv_deno]),
+                patch("legends_ytdlp.tools.shutil.which", return_value=None),
+                patch("legends_ytdlp.tools.version_for", return_value="deno 2.9.9"),
+            ):
+                rt = find_js_runtime()
+                self.assertTrue(rt.ok)
+                self.assertEqual(rt.detail, "deno")
+                self.assertEqual(rt.path, venv_deno)
+                self.assertEqual(rt.version, "deno 2.9.9")

@@ -7,6 +7,7 @@ from legends_ytdlp.batch import (
     classify_run_failure,
     classify_success,
     create_batch_from_urls,
+    only_mullvad_connection_failed,
     preflight_batch,
     read_url_file,
     run_batch,
@@ -16,6 +17,7 @@ from legends_ytdlp.batch import (
     write_run_report,
     write_ytdlp_config,
 )
+from legends_ytdlp.doctor import Check
 from legends_ytdlp.ledger import load_item_ledger
 from legends_ytdlp.process import CommandResult
 
@@ -247,6 +249,19 @@ class BatchTests(unittest.TestCase):
             self.assertFalse(check.ok)
             self.assertIn("--cookies-from-browser", check.detail)
 
+    def test_auth_policy_rejects_remote_components(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "yt-dlp.conf"
+            config.write_text(
+                "--ignore-config\n--no-cookies\n--no-cookies-from-browser\n--remote-components\nejs:github\n",
+                encoding="utf-8",
+            )
+            check = auth_policy_check(config)
+            self.assertFalse(check.ok)
+            self.assertIn("--remote-components", check.detail)
+
     def test_auth_policy_accepts_generated_anonymous_config(self) -> None:
         import tempfile
 
@@ -301,6 +316,15 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(run_status(dry_run=False, returncode=101, category="limit-reached"), "limit_reached")
         self.assertEqual(run_status(dry_run=False, returncode=1, category="source-block"), "paused_source_block")
         self.assertEqual(run_status(dry_run=False, returncode=1, category="transient-network"), "paused_network_failure")
+
+    def test_only_mullvad_connection_failed_ignores_advisory_warnings(self) -> None:
+        checks = [
+            Check("yt-dlp", True, "ok", required=True),
+            Check("yt-dlp JS runtime", False, "missing (advisory)", required=False),
+            Check("yt-dlp-ejs", False, "missing (advisory)", required=False),
+            Check("mullvad connected", False, "not connected", required=True),
+        ]
+        self.assertTrue(only_mullvad_connection_failed(checks))
 
     def test_write_run_report_updates_manifest_without_stdout_payload(self) -> None:
         import tempfile

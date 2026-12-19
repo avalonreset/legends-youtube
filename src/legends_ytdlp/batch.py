@@ -558,7 +558,7 @@ def preflight_ok(checks: list[Check], *, require_connected: bool = False) -> boo
 
 
 def only_mullvad_connection_failed(checks: list[Check]) -> bool:
-    failed = [check for check in checks if not check.ok]
+    failed = [check for check in checks if check.required and not check.ok]
     recoverable = {"mullvad connected", "mullvad lockdown"}
     return bool(failed) and all(check.name in recoverable for check in failed)
 

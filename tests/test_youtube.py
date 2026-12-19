@@ -1635,8 +1635,8 @@ class UploadAndCliTests(unittest.TestCase):
         from legends_ytdlp import __version__ as ytdlp_version
         from legends_ytdlp.cli import build_parser as ytdlp_build_parser
 
-        self.assertEqual(yt_version, "0.3.0")
-        self.assertEqual(ytdlp_version, "0.3.0")
+        self.assertEqual(yt_version, "0.3.1")
+        self.assertEqual(ytdlp_version, "0.3.1")
 
         routes_path = Path(__file__).resolve().parents[1] / "routes.json"
         self.assertTrue(routes_path.is_file(), "routes.json must exist at repo root")

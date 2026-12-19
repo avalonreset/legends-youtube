@@ -86,6 +86,8 @@ legends-yt-dlp intelligence vault build "batches/<batch-id>/manifest.json"
 
 See [docs/OPERATOR-ROUTING.md](OPERATOR-ROUTING.md) and [docs/CLI.md](CLI.md) for the complete `legends-yt-dlp` flag matrix and opt-in `--with-vpn` Mullvad controls.
 
+`legends-yt-dlp doctor --offline` enforces the `yt-dlp` minimum security floor (`>=2026.10.26`), checks advisory `yt-dlp-ejs` version pairing against the resolved `yt-dlp` install, and reports advisory JS runtime availability (`deno`, `node`, `quickjs`, or `bun`). Keep `--remote-components` (`ejs:github` / `ejs:npm`) blocked in `yt-dlp.conf` so no remote JavaScript solver is fetched at runtime; instead install `yt-dlp[default]>=2026.12.12` (or `yt-dlp[default,deno]` when no system JS runtime is installed) or refresh the SHA-256-verified standalone binary via `legends-yt-dlp yt-dlp update`.
+
 ## 6. Lossless Metadata Partial Updates (`metadata-plan`, `metadata-apply`)
 
 Never send raw `videos.update(part="snippet")` requests without merging existing `snippet` fields (`title`, `description`, `tags`, `categoryId`, `defaultLanguage`, `defaultAudioLanguage`), or YouTube will delete omitted fields.

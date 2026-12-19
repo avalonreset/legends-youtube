@@ -214,7 +214,7 @@ class CliTests(unittest.TestCase):
         with contextlib.redirect_stdout(stdout), self.assertRaises(SystemExit) as ctx:
             parser.parse_args(["--version"])
         self.assertEqual(ctx.exception.code, 0)
-        self.assertIn("0.3.0", stdout.getvalue())
+        self.assertIn("0.3.1", stdout.getvalue())
 
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
@@ -225,7 +225,7 @@ class CliTests(unittest.TestCase):
 
     def test_friction01_preflight_renders_optional_non_passing_checks_as_warn(self) -> None:
         checks = [
-            Check("yt-dlp", True, "yt-dlp (2026.11.23)", required=True),
+            Check("yt-dlp", True, "yt-dlp (2026.12.12)", required=True),
             Check("yt-dlp-ejs", False, "yt_dlp_ejs not installed (advisory)", required=False),
         ]
         args = argparse.Namespace(manifest="manifest.json", with_vpn=False)

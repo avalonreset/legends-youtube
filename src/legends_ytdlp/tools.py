@@ -9,6 +9,7 @@ import re
 import shutil
 import ssl
 import sys
+import sysconfig
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -41,6 +42,10 @@ ALLOWED_GITHUB_HOSTS = {
 
 _STDLIB_URLOPEN = urllib.request.urlopen
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_EJS_EXACT_PIN_RE = re.compile(r"^\s*yt[-_]dlp[-_]ejs\s*==\s*([^\s;,]+)", re.IGNORECASE)
+_VENDOR_EJS_VERSION_RE = re.compile(r"""^\s*VERSION\s*=\s*['"]([^'"]+)['"]""", re.MULTILINE)
+_YTDLP_VERSION_PY_RE = re.compile(r"""^\s*__version__\s*=\s*['"]([^'"]+)['"]""", re.MULTILINE)
+_VENDOR_INFO_REL_PARTS = ("yt_dlp", "extractor", "youtube", "jsc", "_builtin", "vendor", "_info.py")
 
 
 def validate_github_https_url(url: str) -> None:
@@ -275,10 +280,123 @@ def find_mullvad() -> ToolInfo:
     return ToolInfo("mullvad", path, version, True, "Mullvad CLI found")
 
 
+def _venv_bin_dirs() -> list[Path]:
+    dirs: list[Path] = [Path(sys.executable).resolve().parent]
+    scripts_dir = sysconfig.get_path("scripts")
+    if scripts_dir:
+        scripts_path = Path(scripts_dir)
+        try:
+            scripts_resolved = scripts_path.resolve()
+        except OSError:
+            scripts_resolved = scripts_path
+        if all(os.path.normcase(str(scripts_resolved)) != os.path.normcase(str(existing)) for existing in dirs):
+            dirs.append(scripts_resolved)
+    return dirs
+
+
+def _venv_executable_candidates(name: str) -> list[Path]:
+    names = (f"{name}.exe", name) if os.name == "nt" else (name,)
+    return [directory / candidate for directory in _venv_bin_dirs() for candidate in names]
+
+
 def _venv_ytdlp_candidates() -> list[Path]:
-    exe_dir = Path(sys.executable).resolve().parent
-    names = ("yt-dlp.exe", "yt-dlp") if os.name == "nt" else ("yt-dlp",)
-    return [exe_dir / name for name in names]
+    return _venv_executable_candidates("yt-dlp")
+
+
+def _path_key(path: Path) -> str:
+    try:
+        return os.path.normcase(str(path.resolve()))
+    except OSError:
+        return os.path.normcase(str(path))
+
+
+def _is_managed_local_binary(path: Path | None) -> bool:
+    if path is None:
+        return False
+    try:
+        resolved_path = path.resolve()
+        resolved_dir = LOCAL_BIN_DIR.resolve()
+    except OSError:
+        resolved_path = path
+        resolved_dir = LOCAL_BIN_DIR
+    return os.path.normcase(str(resolved_path.parent)) == os.path.normcase(str(resolved_dir))
+
+
+def _normalize_ejs_version(version: str | None) -> str | None:
+    if not version:
+        return None
+    cleaned = str(version).strip().strip("\"'")
+    if cleaned.lower().startswith("v") and len(cleaned) > 1 and cleaned[1].isdigit():
+        cleaned = cleaned[1:]
+    return cleaned or None
+
+
+def _parse_ejs_pin_from_requires(requires: list[str] | None) -> str | None:
+    if not requires:
+        return None
+    for req in requires:
+        match = _EJS_EXACT_PIN_RE.match(str(req))
+        if match:
+            return _normalize_ejs_version(match.group(1))
+    return None
+
+
+def _read_ejs_version_from_vendor_info(
+    path: Path,
+    *,
+    expected_ytdlp_version: str | None = None,
+) -> str | None:
+    if not path.is_file() or path.is_symlink():
+        return None
+    if expected_ytdlp_version:
+        pkg_root_idx = len(_VENDOR_INFO_REL_PARTS) - 2
+        if len(path.parents) > pkg_root_idx:
+            version_py = path.parents[pkg_root_idx] / "version.py"
+            if version_py.is_file() and not version_py.is_symlink():
+                try:
+                    with version_py.open("rb") as vhandle:
+                        vtext = vhandle.read(16 * 1024).decode("utf-8", errors="replace")
+                except OSError:
+                    vtext = ""
+                vmatch = _YTDLP_VERSION_PY_RE.search(vtext)
+                if vmatch and not _same_ytdlp_release(expected_ytdlp_version, vmatch.group(1)):
+                    return None
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(64 * 1024)
+        text = raw.decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    match = _VENDOR_EJS_VERSION_RE.search(text)
+    return _normalize_ejs_version(match.group(1)) if match else None
+
+
+def _sibling_vendor_info_paths(ytdlp_path: Path) -> list[Path]:
+    try:
+        resolved = ytdlp_path.resolve()
+    except OSError:
+        resolved = ytdlp_path
+    env_root = resolved.parent.parent
+    candidates: list[Path] = [env_root / "Lib" / "site-packages" / Path(*_VENDOR_INFO_REL_PARTS)]
+    lib_dir = env_root / "lib"
+    if lib_dir.is_dir() and not lib_dir.is_symlink():
+        try:
+            for py_dir in sorted(lib_dir.glob("python*")):
+                if py_dir.is_dir() and not py_dir.is_symlink():
+                    candidates.append(py_dir / "site-packages" / Path(*_VENDOR_INFO_REL_PARTS))
+        except OSError:
+            pass
+    return candidates
+
+
+def _same_ytdlp_release(left: str | None, right: str | None) -> bool:
+    left_date = parse_ytdlp_release_date(left)
+    right_date = parse_ytdlp_release_date(right)
+    if left_date is not None and right_date is not None:
+        return left_date == right_date
+    if left and right:
+        return left.strip() == right.strip()
+    return False
 
 
 def find_ytdlp() -> ToolInfo:
@@ -287,33 +405,104 @@ def find_ytdlp() -> ToolInfo:
         candidates = [env_candidate]
     else:
         candidates = []
+        seen: set[str] = set()
+
+        def _add_candidate(path: Path) -> None:
+            if not path.exists():
+                return
+            key = _path_key(path)
+            if key not in seen:
+                seen.add(key)
+                candidates.append(path)
+
         for candidate in _venv_ytdlp_candidates():
-            if candidate.exists() and candidate not in candidates:
-                candidates.append(candidate)
+            _add_candidate(candidate)
         which_str = shutil.which("yt-dlp")
         if which_str:
-            which_path = Path(which_str)
-            if which_path.exists() and which_path not in candidates:
-                candidates.append(which_path)
+            _add_candidate(Path(which_str))
         for local_name in ("yt-dlp.exe", "yt-dlp", "yt-dlp_macos", "yt-dlp_linux"):
             local_candidate = LOCAL_BIN_DIR / local_name
-            if local_candidate.exists() and not local_candidate.is_symlink() and local_candidate not in candidates:
-                candidates.append(local_candidate)
+            if local_candidate.exists() and not local_candidate.is_symlink():
+                _add_candidate(local_candidate)
 
     if not candidates:
         return ToolInfo("yt-dlp", None, None, False, "yt-dlp not found")
 
     first_issue: ToolInfo | None = None
+    best_valid: ToolInfo | None = None
+    best_valid_date: date | None = None
     for path in candidates:
         version = version_for(path, "--version")
         issue_detail = ytdlp_security_floor_detail(path, version) or ytdlp_stale_detail(path, version)
         if not issue_detail:
-            return ToolInfo("yt-dlp", path, version, True, "yt-dlp found")
+            candidate_info = ToolInfo("yt-dlp", path, version, True, "yt-dlp found")
+            candidate_date = parse_ytdlp_release_date(version)
+            if best_valid is None:
+                best_valid = candidate_info
+                best_valid_date = candidate_date
+            elif (
+                _is_managed_local_binary(path)
+                and candidate_date is not None
+                and (best_valid_date is None or candidate_date > best_valid_date)
+            ):
+                best_valid = candidate_info
+                best_valid_date = candidate_date
+            continue
         if first_issue is None:
             first_issue = ToolInfo("yt-dlp", path, version, False, issue_detail)
 
+    if best_valid is not None:
+        return best_valid
     assert first_issue is not None
     return first_issue
+
+
+def expected_ytdlp_ejs_version(ytdlp: ToolInfo | None = None) -> str | None:
+    """Return the yt-dlp-ejs version expected by the resolved yt-dlp install, if discoverable."""
+    if ytdlp is not None and _is_managed_local_binary(ytdlp.path):
+        return None
+
+    try:
+        dist_version = importlib.metadata.version("yt-dlp")
+        dist_requires = importlib.metadata.requires("yt-dlp")
+    except importlib.metadata.PackageNotFoundError:
+        dist_version = None
+        dist_requires = None
+
+    in_active_env = False
+    if ytdlp is not None and ytdlp.path is not None:
+        resolved_key = _path_key(ytdlp.path)
+        in_active_env = any(_path_key(cand) == resolved_key for cand in _venv_ytdlp_candidates())
+
+    matches_active_dist = (
+        ytdlp is None
+        or (dist_version is not None and _same_ytdlp_release(ytdlp.version, dist_version))
+        or (in_active_env and (ytdlp.version is None or dist_version is None))
+    )
+    if matches_active_dist:
+        pinned = _parse_ejs_pin_from_requires(dist_requires)
+        if pinned:
+            return pinned
+        spec = importlib.util.find_spec("yt_dlp")
+        if spec and spec.origin:
+            vendor_info = Path(spec.origin).resolve().parent / Path(*_VENDOR_INFO_REL_PARTS[1:])
+            vendor_version = _read_ejs_version_from_vendor_info(
+                vendor_info,
+                expected_ytdlp_version=ytdlp.version if ytdlp else None,
+            )
+            if vendor_version:
+                return vendor_version
+
+    if ytdlp is not None and ytdlp.path is not None:
+        for candidate in _sibling_vendor_info_paths(ytdlp.path):
+            vendor_version = _read_ejs_version_from_vendor_info(
+                candidate,
+                expected_ytdlp_version=ytdlp.version,
+            )
+            if vendor_version:
+                return vendor_version
+
+    return None
 
 
 def find_ytdlp_ejs() -> ToolInfo:
@@ -325,10 +514,10 @@ def find_ytdlp_ejs() -> ToolInfo:
             None,
             None,
             False,
-            "yt_dlp_ejs not installed (advisory for pip installs; install yt-dlp[default]>=2026.10.26 or use standalone binary)",
+            "yt_dlp_ejs not installed (advisory for pip installs; install yt-dlp[default]>=2026.12.12 or use standalone binary)",
         )
     try:
-        pkg_version = importlib.metadata.version("yt-dlp-ejs")
+        pkg_version = _normalize_ejs_version(importlib.metadata.version("yt-dlp-ejs"))
     except importlib.metadata.PackageNotFoundError:
         pkg_version = None
     origin = Path(spec.origin) if spec.origin else Path("yt_dlp_ejs")
@@ -370,12 +559,18 @@ def find_ffprobe() -> ToolInfo:
 
 
 def find_js_runtime() -> ToolInfo:
-    for runtime, env_var in [("deno", "DENO_CLI"), ("node", "NODE_CLI")]:
-        path = find_executable(runtime, env_var=env_var)
+    for runtime_id, binary_name, env_var, version_flag in [
+        ("deno", "deno", "DENO_CLI", "--version"),
+        ("node", "node", "NODE_CLI", "--version"),
+        ("quickjs", "qjs", "QJS_CLI", "--help"),
+        ("bun", "bun", "BUN_CLI", "--version"),
+    ]:
+        extra = _venv_executable_candidates(binary_name) if runtime_id == "deno" else None
+        path = find_executable(binary_name, env_var=env_var, extra_candidates=extra)
         if path:
-            version = version_for(path, "--version")
-            return ToolInfo("yt-dlp JS runtime", path, version, True, runtime)
-    return ToolInfo("yt-dlp JS runtime", None, None, False, "deno or node not found")
+            version = version_for(path, version_flag)
+            return ToolInfo("yt-dlp JS runtime", path, version, True, runtime_id)
+    return ToolInfo("yt-dlp JS runtime", None, None, False, "deno, node, quickjs, or bun not found")
 
 
 def download_file(url: str, target: Path, *, max_bytes: int | None = None) -> None:
