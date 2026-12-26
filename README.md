@@ -10,7 +10,7 @@
 [![Surface](https://img.shields.io/badge/surface-Data%20v3%20%2B%20Analytics%20v2%20%2B%20yt--dlp%20%2B%200--Quota%20Radar-ff0000?style=flat-square&labelColor=000000)](docs/AGENT-RECIPE.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-ff0000?style=flat-square&labelColor=000000)](LICENSE)
 
-[![CTO Legends Module](https://img.shields.io/badge/cto--legends-module%20spec%20%26%20handoff-ff0000?style=flat-square&labelColor=000000)](https://cto-legends.com/modules/legends-youtube) **Live module spec & agent handoff:** [cto-legends.com/modules/legends-youtube](https://cto-legends.com/modules/legends-youtube) | **Free AI readiness grader:** [cto-legends.com/grade](https://cto-legends.com/grade)
+[![cto-legends module](https://img.shields.io/badge/cto--legends-module%20spec%20%26%20handoff-ff0000?style=flat-square&labelColor=000000)](https://cto-legends.com/modules/legends-youtube) **Live module spec & agent handoff:** [cto-legends.com/modules/legends-youtube](https://cto-legends.com/modules/legends-youtube) | **Free AI readiness grader:** [cto-legends.com/grade](https://cto-legends.com/grade)
 
 Ask an unguided coding agent to update a YouTube video's description or pull a batch of reference clips with `yt-dlp`, and you hit four painful traps right away. Sending a partial `snippet` payload to YouTube's `videos.update` endpoint silently deletes your existing tags and language settings; calling `search.list` to inventory a channel burns 100 quota units per page; passing personal browser cookies into raw `yt-dlp` loops exposes your primary Google account to automated rate limits; and naive upload scripts risk publishing an unreviewed cut publicly.
 
