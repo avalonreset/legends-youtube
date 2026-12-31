@@ -1,5 +1,4 @@
 <a id="top"></a>
-
 <p align="center"><img src="assets/banner.webp" width="100%" alt="legends-youtube: unified YouTube Data API v3, Analytics API v2, Studio packaging, and verified yt-dlp media archiving CLI in plain english"></p>
 
 # legends-youtube: unified YouTube channel operations, Studio packaging, and verified yt-dlp archiving in plain english
